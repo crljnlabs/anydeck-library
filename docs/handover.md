@@ -1,7 +1,7 @@
 # Handover: extracting the library from the keypad firmware
 
 **Status:** library done and built; the keypad firmware (`keyboard`, branch
-`feature/use-anydeck-library`) runs on it and builds clean. Not yet on the
+`feature/input-and-display`) runs on it and builds clean. Not yet on the
 device.
 **Next step:** Jonathan flashes the keypad and checks it as before (see "Test
 on the device" below). On GitHub since 7c29ce1. The round after it - sleep
