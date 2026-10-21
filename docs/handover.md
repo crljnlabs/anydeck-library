@@ -1,0 +1,76 @@
+# Handover: extracting the library from the keypad firmware
+
+**Status:** library done and built; the keypad firmware (`keyboard`, branch
+`feature/use-anydeck-library`) runs on it and builds clean. Not yet on the
+device.
+**Next step:** Jonathan flashes the keypad and checks it as before (see "Test
+on the device" below); then puts this folder on GitHub.
+
+## The task
+
+Everything the device contract asks of a device (anydeck's
+`docs/device-protocol.md`) moves out of the keypad firmware
+(`../keyboard`) into this library, so anybody can build an anydeck device by
+configuring parts instead of writing protocol code. The keypad then becomes a
+short configuration on top of it and must behave as before. Built with
+PlatformIO, not flashed: Jonathan tests on the device.
+
+## Decisions
+
+- **Parts go into the device's constructor, not into `setup()`.** The PC reads
+  the report descriptor at plug-in, and the Arduino core starts USB in
+  `app_main`, before `setup()` runs. So the descriptor has to be complete by
+  then: `Anydeck device(identity, key1, ..., knob, screen);` as a global.
+- **Names and ids in code, not in build flags.** The core's `USB` object takes
+  them up to `USB.begin()`, but a global constructor may run before `USB`'s
+  own, which would overwrite them. The library hands them over in an ESP-IDF
+  startup step of the secondary stage, which runs after every global
+  constructor and before `app_main`. Checked in the keypad's ELF:
+  `start_cpu0` runs the core stage, then the constructors, then the secondary
+  stage, then `esp_startup_start_app`.
+- **The display stays on TFT_eSPI**, configured by build flags as before. Its
+  pins and driver are compile-time settings; a runtime-configured driver
+  (LovyanGFX) would move them into code but changes the tested display path.
+- **The descriptor is generated** from the parts, and for six keys plus one
+  encoder with a button and one display it is byte for byte the keypad's old
+  one (checked by `test/descriptor`).
+- **Fast buttons** are stored under namespace `anydeck`, key `fast-buttons`,
+  as bytes. The keypad stored one byte under `keypad`; after the first flash
+  every button starts as normal once.
+
+## Progress
+
+- [x] library: device, keys, rotary encoder, display, display feed, status
+      screen, HID, fast buttons, serial report
+- [x] untested parts: toggle switch, potentiometer, fader
+- [x] descriptor check against the keypad's old bytes: identical, 120 bytes
+- [x] keypad firmware on the library, `pio run` clean, no warnings; the
+      stress build (`ANYDECK_USB_STRESS=1`) too
+- [x] the names' init step is in the ELF's init table, and `start_cpu0` still
+      runs it after the constructors and before the app
+- [x] examples build (`pio ci`), Knobs also without any TFT_eSPI flags
+- [x] README
+- [ ] on the device: everything below
+
+## Test on the device
+
+1. Flash: `python3 scripts/flash.py` in `keyboard`.
+2. The display glows dimly, then the status screen fades in: "ANYDECK",
+   "KEYPAD 6+1", the encoder panel and six tiles.
+3. anydeck finds "crljn-board" by "crljn.labs" as the same device as before
+   (same serial number), with six keys and one encoder.
+4. Keys and knob reach anydeck; clockwise counts up.
+5. The fast-buttons setting starts as "normal" once (new place in flash);
+   set it again, unplug, plug in: it stays.
+6. anydeck draws on the display, dims it, and hands it back.
+7. Serial monitor: "anydeck ready: 6 keys, 1 encoders, ..." and the report
+   every 10 s.
+
+## Follow-ups
+
+- anydeck's `docs/device-protocol.md` names the stress build
+  `KEYPAD_USB_STRESS=1`; it is `ANYDECK_USB_STRESS=1` now and lives in the
+  library.
+- A runtime-configured display driver (LovyanGFX) would put the display's
+  pins into code too.
+- The untested parts need a device each.
