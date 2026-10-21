@@ -160,8 +160,7 @@ it plays.
 
 The pictures are rendered from the anydeck frontend's own artwork by
 `tools/boot-art` (headless Chrome) and kept in flash, about 100 KB. The word
-is set in Inter SemiBold; the web's system font is Apple's SF Pro on a Mac,
-which may not be shipped as pictures.
+is set in Ubuntu Bold, the face anydeck's app ships (Ubuntu Font Licence).
 
 ## Sleep
 
@@ -270,7 +269,7 @@ pio ci examples/Keypad --lib . --project-conf examples/platformio.ini
   Setting them from the device's constructor would depend on link order.
 - Fast buttons are kept in the flash namespace `anydeck`, key `fast-buttons`.
 - The boot screen's pictures: `node tools/boot-art/make-boot-art.mjs
-  --word-font Inter-SemiBold.ttf` writes `src/anydeck/BootArt.cpp` from
+  --word-font ../anydeck/frontend/node_modules/@fontsource/ubuntu/files/ubuntu-latin-700-normal.woff2` writes `src/anydeck/BootArt.cpp` from
   `../anydeck/frontend`; `--preview <dir>` also writes the frames as PNGs the
   way the device puts them together. Needs Node 22+ and Google Chrome.
 - State of the work: [docs/handover.md](docs/handover.md).

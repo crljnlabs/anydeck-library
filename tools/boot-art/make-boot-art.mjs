@@ -2,7 +2,8 @@
 // Renders the boot screen's pictures from anydeck's own web intro and writes
 // them as src/anydeck/BootArt.cpp.
 //
-//   node tools/boot-art/make-boot-art.mjs --word-font /path/to/Inter-SemiBold.ttf
+//   node tools/boot-art/make-boot-art.mjs \
+//     --word-font ../anydeck/frontend/node_modules/@fontsource/ubuntu/files/ubuntu-latin-700-normal.woff2
 //
 // What it does:
 //
@@ -21,10 +22,11 @@
 //
 // Needs Node 22 or newer (WebSocket and fetch built in) and Google Chrome.
 //
-// The word is set in Inter SemiBold (SIL Open Font License, rsms.me/inter):
-// the web uses the system font, which on a Mac is Apple's SF Pro, and that
-// may not be shipped as pictures. The A on the keycap comes out in whatever
-// the artwork's font list finds first - Archivo Black, else Arial Black.
+// The word is set in the face the app ships, Ubuntu (Ubuntu Font Licence),
+// from the frontend's @fontsource/ubuntu; the web asks for weight 650 and
+// draws it in Bold, so the tool does too. The A on the keycap comes out in
+// whatever the artwork's font list finds first - Archivo Black, else Arial
+// Black.
 
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
@@ -57,7 +59,7 @@ const pairWidth = Number(args['pair-width'] ?? 240)
 const seatSteps = Number(args['seat-steps'] ?? 8)
 
 if (!wordFont) {
-  console.error('--word-font <Inter-SemiBold.ttf> is required')
+  console.error('--word-font <ubuntu-latin-700-normal.woff2> is required')
   process.exit(1)
 }
 

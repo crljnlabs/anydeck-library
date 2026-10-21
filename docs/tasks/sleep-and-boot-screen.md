@@ -64,9 +64,10 @@ Three states:
   wheel below while the device waits for the PC's first picture.
 - Ends when the PC's first picture is there (shown at once, whole), or after
   8 s without one, or when no PC is connected: then the own screen.
-- The word is set in Inter SemiBold (OFL) instead of the web's system font,
-  which on a Mac is Apple's SF Pro and may not be shipped as pictures. The A on
-  the keycap is Arial Black, as the web shows it on a Mac.
+- The word is set in Ubuntu Bold, the face anydeck's app ships since
+  `feat/ubuntu-font` (first Inter, while the web still used the system font:
+  Apple's SF Pro may not be shipped as pictures). The A on the keycap is
+  Arial Black, as the web shows it on a Mac.
 
 ## Progress
 
