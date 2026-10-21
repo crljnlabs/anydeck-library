@@ -24,10 +24,11 @@ anydeck::Display screen({
     .cornerRadius = 43,            // the glass's rounded corners
     .physicalWidthTenthMm = 326,   // 32.6 mm
     .physicalHeightTenthMm = 279,  // 27.9 mm
+    .sleepAfterMs = 5 * 60 * 1000, // dark after 5 minutes on its own screen
 });
 
 // The product name is what anydeck calls the device until somebody renames it.
-Anydeck device({.manufacturer = "crljn.labs", .product = "crljn-board"},  //
+Anydeck device({.manufacturer = "crljn.labs", .product = "crljn-board", .canWakeComputer = true},  //
                key1, key2, key3, key4, key5, key6, knob, screen);
 
 void setup() { device.begin(); }

@@ -40,8 +40,14 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
   library assembles them, lays them over each other with their opacity and
   the share shown, and pushes what changed to the panel on "show". Brightness
   and "own screen" too.
+- **A boot screen:** anydeck's web intro - the cap settling onto the stem,
+  the key turning to face you, the name coming out - then a loading wheel
+  until the PC's first picture.
 - **The own screen:** until the PC draws, and whenever it hands the display
   back, the device shows a status screen of its own - or one you write.
+- **Sleep:** the display goes dark after a while on the own screen, and the
+  whole device turns frugal while the computer sleeps - woken by the computer,
+  or waking it with a key.
 - **A serial report** once a monitor is open: why the chip started, free
   memory, what the display feed refused.
 
@@ -107,6 +113,13 @@ anydeck::Display screen({
 });
 ```
 
+Two more settings, both optional:
+
+```cpp
+    .sleepAfterMs = 5 * 60 * 1000,  // dark after 5 min on the own screen; 0 = never
+    .bootScreen = false,            // straight to the own screen
+```
+
 The display needs memory for one frame (width x height x 2 bytes) plus the
 pieces the PC sends - PSRAM, which the library uses first. Without it the PC
 cannot draw, and the serial log says so.
@@ -134,6 +147,36 @@ void setup() {
 
 `update()` is called on every loop pass while it is shown, and `onKey`,
 `onEncoderTurn` and `onEncoderButton` whenever something happens.
+
+### The boot screen
+
+Plays at the start: the logo fades in, the cap settles onto the stem and the
+key turns to face you, then the name comes out from behind it - the timing
+of anydeck's web intro, centred instead of travelling into a corner. A
+loading wheel turns below until the PC's first picture, which then appears
+whole. Without a computer, or when nothing comes within 8 seconds (anydeck
+is not running), the own screen follows. Inputs and USB keep running while
+it plays.
+
+The pictures are rendered from the anydeck frontend's own artwork by
+`tools/boot-art` (headless Chrome) and kept in flash, about 100 KB. The word
+is set in Inter SemiBold; the web's system font is Apple's SF Pro on a Mac,
+which may not be shipped as pictures.
+
+## Sleep
+
+| | when | what happens | what wakes it |
+|---|---|---|---|
+| display asleep | the own screen has been shown `sleepAfterMs` without input | light and panel off, the picture kept | a key, a turn, the PC drawing |
+| computer asleep | the computer suspends USB - it sleeps | light and panel off, processor at 80 MHz, inputs looked at every 10 ms | the computer waking; a key or a turn wakes the computer, with `canWakeComputer` |
+
+- While the PC draws, the PC decides: brightness 0 turns light and panel off,
+  anything above wakes them. A key does not light a display the PC turned off.
+- With `Identity::canWakeComputer = true` the device declares remote wakeup.
+  The computer decides when it goes to sleep whether to allow it.
+- What was turned to wake the computer does not reach it as a turn.
+- Deep sleep is not used: it switches USB off, the computer sees the device
+  unplugged, and nothing over USB can wake it again.
 
 ## Setting up a project
 
@@ -226,4 +269,8 @@ pio ci examples/Keypad --lib . --project-conf examples/platformio.ini
   stage, after every global constructor and before `app_main` starts USB.
   Setting them from the device's constructor would depend on link order.
 - Fast buttons are kept in the flash namespace `anydeck`, key `fast-buttons`.
+- The boot screen's pictures: `node tools/boot-art/make-boot-art.mjs
+  --word-font Inter-SemiBold.ttf` writes `src/anydeck/BootArt.cpp` from
+  `../anydeck/frontend`; `--preview <dir>` also writes the frames as PNGs the
+  way the device puts them together. Needs Node 22+ and Google Chrome.
 - State of the work: [docs/handover.md](docs/handover.md).

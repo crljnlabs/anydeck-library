@@ -4,7 +4,8 @@
 `feature/use-anydeck-library`) runs on it and builds clean. Not yet on the
 device.
 **Next step:** Jonathan flashes the keypad and checks it as before (see "Test
-on the device" below); then puts this folder on GitHub.
+on the device" below). On GitHub since 7c29ce1. The round after it - sleep
+and the boot screen - is docs/tasks/sleep-and-boot-screen.md.
 
 ## The task
 
@@ -55,8 +56,9 @@ PlatformIO, not flashed: Jonathan tests on the device.
 ## Test on the device
 
 1. Flash: `python3 scripts/flash.py` in `keyboard`.
-2. The display glows dimly, then the status screen fades in: "ANYDECK",
-   "KEYPAD 6+1", the encoder panel and six tiles.
+2. The display glows dimly, then the boot screen plays (see
+   docs/tasks/sleep-and-boot-screen.md); without anydeck the status screen
+   follows: "ANYDECK", "KEYPAD 6+1", the encoder panel and six tiles.
 3. anydeck finds "crljn-board" by "crljn.labs" as the same device as before
    (same serial number), with six keys and one encoder.
 4. Keys and knob reach anydeck; clockwise counts up.
