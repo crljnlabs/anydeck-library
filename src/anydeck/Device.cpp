@@ -1,0 +1,541 @@
+#include "Device.h"
+
+#include <USB.h>
+#include <esp_heap_caps.h>
+#include <esp_private/startup_internal.h>
+
+// 1 builds the USB stress test (see report()): a report every 10 ms whether
+// anything changed or not.
+#ifndef ANYDECK_USB_STRESS
+#define ANYDECK_USB_STRESS 0
+#endif
+
+namespace anydeck {
+
+namespace {
+
+// --- the names, handed to the USB stack -------------------------------------
+// The core's USB object takes names and ids until USB.begin(), which the
+// core calls in app_main, before setup(). A Device is a global, but setting
+// them from its constructor is not safe: global constructors run in link
+// order, and should USB's own run after it, it puts its defaults back.
+// ESP-IDF's secondary init stage runs after every global constructor and
+// before app_main - start_cpu0 calls the core stage, the constructors, the
+// secondary stage, then starts the app.
+const Identity* gIdentity = nullptr;
+
+// --- the capability report ---------------------------------------------------
+// A list of entries: one type byte, one length byte, then that many payload
+// bytes. A reader that does not know an entry type skips it by its length,
+// which is what lets this grow without breaking an older PC application.
+constexpr uint8_t kEntryEnd = 0x00;
+constexpr uint8_t kEntryDeviceInfo = 0x01;
+constexpr uint8_t kEntryDisplay = 0x02;
+
+constexpr uint8_t kProtocolVersion = 1;
+constexpr uint8_t kPixelFormatRgb565 = 1;
+
+// Bit 0: the backlight can be dimmed. Bit 5: puts pieces together (report
+// 0x20, DisplayFeed.h). Bits 1 to 4 once meant pixel rectangles.
+constexpr uint8_t kFlagDimmable = 1u << 0;
+constexpr uint8_t kFlagPieces = 1u << 5;
+
+// --- the fast buttons, kept in flash -----------------------------------------
+// The setting outlives a power cut and needs no PC to come back.
+constexpr const char* kSettingsNamespace = "anydeck";
+constexpr const char* kFastButtonsKey = "fast-buttons";
+
+bool isSet(const uint8_t* mask, uint8_t n) { return (mask[n / 8] >> (n % 8)) & 1; }
+
+const char* reasonName(esp_reset_reason_t reason) {
+  switch (reason) {
+    case ESP_RST_POWERON: return "power on";
+    case ESP_RST_SW: return "restart by software";
+    case ESP_RST_PANIC: return "crash (panic)";
+    case ESP_RST_INT_WDT: return "interrupt watchdog";
+    case ESP_RST_TASK_WDT: return "task watchdog";
+    case ESP_RST_WDT: return "other watchdog";
+    case ESP_RST_BROWNOUT: return "brownout (too little power)";
+    case ESP_RST_DEEPSLEEP: return "wake from deep sleep";
+    case ESP_RST_USB: return "reset over USB (flashing, for one)";
+    case ESP_RST_PWR_GLITCH: return "power glitch";
+    case ESP_RST_CPU_LOCKUP: return "processor locked up";
+    default: return "unknown";
+  }
+}
+
+}  // namespace
+
+// The macro defines a static function and a table entry the linker keeps in
+// the list of init steps.
+ESP_SYSTEM_INIT_FN(anydeck_usb_identity, SECONDARY, BIT(0), 999) {
+  if (gIdentity == nullptr) {
+    return ESP_OK;
+  }
+  if (gIdentity->manufacturer != nullptr) {
+    USB.manufacturerName(gIdentity->manufacturer);
+  }
+  if (gIdentity->product != nullptr) {
+    USB.productName(gIdentity->product);
+  }
+  if (gIdentity->vendorId != 0) {
+    USB.VID(gIdentity->vendorId);
+  }
+  if (gIdentity->productId != 0) {
+    USB.PID(gIdentity->productId);
+  }
+  if (gIdentity->serialNumber != nullptr) {
+    USB.serialNumber(gIdentity->serialNumber);
+  }
+  return ESP_OK;
+}
+
+// --- putting the device together (global constructor) -------------------------
+
+void Device::add(Key& key) {
+  if (layout_.keys >= kMaxKeys) {
+    ++leftOut_;
+    return;
+  }
+  keys_[layout_.keys++] = &key;
+}
+
+void Device::add(RotaryEncoder& encoder) {
+  if (layout_.encoders >= kMaxEncoders) {
+    ++leftOut_;
+    return;
+  }
+  layout_.encoderHasButton[layout_.encoders] = encoder.hasButton();
+  encoders_[layout_.encoders++] = &encoder;
+}
+
+void Device::add(ToggleSwitch& toggle) {
+  if (layout_.toggles >= kMaxToggles) {
+    ++leftOut_;
+    return;
+  }
+  toggles_[layout_.toggles++] = &toggle;
+}
+
+void Device::addAnalog(detail::AnalogInput& analog) {
+  if (layout_.analogs >= kMaxAnalogs) {
+    ++leftOut_;
+    return;
+  }
+  layout_.analogUsage[layout_.analogs] = analog.usage();
+  analogs_[layout_.analogs++] = &analog;
+}
+
+void Device::add(Display& display) {
+  // One display for now: report 0x20 names a display index, but TFT_eSPI
+  // drives one panel per firmware.
+  if (display_ != nullptr) {
+    ++leftOut_;
+    return;
+  }
+  display_ = &display;
+  layout_.display = true;
+}
+
+void Device::finish() {
+  descriptorLength_ = detail::buildDescriptor(layout_, descriptor_);
+  statusScreen_ = StatusScreen(layout_.keys, layout_.encoders);
+  gIdentity = &identity_;
+  // Registered from the constructor of a global: USB starts in app_main, and
+  // the interface has to be known by then or it never appears.
+  static bool registered = false;
+  if (!registered) {
+    registered = true;
+    USBHID::addDevice(this, descriptorLength_);
+  }
+}
+
+// --- setup() -------------------------------------------------------------------
+
+void Device::begin() {
+  startedBecause_ = esp_reset_reason();
+  Serial.begin(115200);
+  if (leftOut_ > 0) {
+    Serial.printf("anydeck: %u parts left out - more than one device takes\n", leftOut_);
+  }
+
+  if (display_ != nullptr) {
+    display_->begin();
+    if (ownScreen_ != nullptr) {
+      ownScreen_->begin(*display_);
+    }
+    if (display_->dimmable()) {
+      display_->fadeBrightness(display_->config().brightness, display_->config().fadeInMs);
+    }
+    if (!feed_.begin(*display_)) {
+      Serial.println("no memory for the display feed: the PC cannot draw");
+    }
+  }
+
+  hid_.begin();
+
+  for (uint8_t i = 0; i < layout_.encoders; ++i) {
+    encoders_[i]->begin();
+  }
+  for (uint8_t i = 0; i < layout_.keys; ++i) {
+    keys_[i]->begin();
+  }
+  for (uint8_t i = 0; i < layout_.toggles; ++i) {
+    toggles_[i]->begin();
+  }
+  for (uint8_t i = 0; i < layout_.analogs; ++i) {
+    analogs_[i]->begin();
+  }
+
+  uint8_t fast[kFastButtonBytes] = {};
+  settings_.begin(kSettingsNamespace, false);
+  const uint8_t bytes = layout_.fastButtonBytes();
+  if (bytes > 0 && settings_.isKey(kFastButtonsKey) && settings_.getBytesLength(kFastButtonsKey) == bytes) {
+    settings_.getBytes(kFastButtonsKey, fast, bytes);
+  }
+  applyFastButtons(fast);
+  portENTER_CRITICAL(&lock_);
+  memcpy(fastButtons_, fast, sizeof(fastButtons_));
+  portEXIT_CRITICAL(&lock_);
+
+  Serial.printf("anydeck ready: %u keys, %u encoders, %u toggle switches, %u analog", layout_.keys,
+                layout_.encoders, layout_.toggles, layout_.analogs);
+  if (display_ != nullptr) {
+    Serial.printf(", %dx%d display", display_->width(), display_->height());
+  }
+  Serial.println();
+}
+
+// --- loop() --------------------------------------------------------------------
+
+void Device::loop() {
+  using Event = detail::DebouncedInput::Event;
+
+  for (uint8_t i = 0; i < layout_.encoders; ++i) {
+    RotaryEncoder& encoder = *encoders_[i];
+    // Every detent on its own, so a consumer that counts detents sees the
+    // same number however long the loop was busy.
+    const int32_t steps = encoder.takeSteps();
+    const int8_t direction = steps > 0 ? 1 : -1;
+    for (int32_t n = steps > 0 ? steps : -steps; n > 0; --n) {
+      encoder.step(direction);
+      pendingRotation_[i] += direction;
+      if (ownScreen_ != nullptr) {
+        ownScreen_->onEncoderTurn(i, direction, encoder.position());
+      }
+    }
+    const Event event = encoder.updateButton();
+    if (event != Event::kNone && ownScreen_ != nullptr) {
+      ownScreen_->onEncoderButton(i, event == Event::kPressed);
+    }
+  }
+  for (uint8_t i = 0; i < layout_.keys; ++i) {
+    const Event event = keys_[i]->update();
+    if (event != Event::kNone && ownScreen_ != nullptr) {
+      ownScreen_->onKey(i, event == Event::kPressed);
+    }
+  }
+  for (uint8_t i = 0; i < layout_.toggles; ++i) {
+    toggles_[i]->update();
+  }
+  for (uint8_t i = 0; i < layout_.analogs; ++i) {
+    analogs_[i]->update();
+  }
+
+  if (display_ != nullptr) {
+    if (feed_.takeOwnScreenRequest()) {
+      if (ownScreen_ != nullptr) {
+        ownScreen_->begin(*display_);
+      } else {
+        display_->tft().fillScreen(TFT_BLACK);
+      }
+    }
+    if (!feed_.update() && ownScreen_ != nullptr) {
+      ownScreen_->update();
+    }
+  }
+
+  report();
+  if (serialReport_) {
+    reportOverSerial();
+  }
+
+  uint8_t fast[kFastButtonBytes];
+  portENTER_CRITICAL(&lock_);
+  const bool changed = fastChanged_;
+  fastChanged_ = false;
+  memcpy(fast, fastButtons_, sizeof(fast));
+  portEXIT_CRITICAL(&lock_);
+  if (changed) {
+    applyFastButtons(fast);
+    storeFastButtons(fast);
+  }
+}
+
+// --- report 0x01 ---------------------------------------------------------------
+
+void Device::currentState(uint8_t* buffer) const {
+  memset(buffer, 0, layout_.inputLength());
+  for (uint8_t i = 0; i < layout_.keys; ++i) {
+    if (keys_[i]->isPressed()) {
+      buffer[layout_.keysOffset() + i / 8] |= static_cast<uint8_t>(1u << (i % 8));
+    }
+  }
+  for (uint8_t i = 0; i < layout_.encoders; ++i) {
+    // The click's byte; the turn follows it and stays 0 here.
+    if (layout_.encoderHasButton[i] && encoders_[i]->isButtonPressed()) {
+      buffer[layout_.encoderOffset(i)] = 1;
+    }
+  }
+  for (uint8_t i = 0; i < layout_.toggles; ++i) {
+    if (toggles_[i]->isPressed()) {
+      buffer[layout_.togglesOffset() + i / 8] |= static_cast<uint8_t>(1u << (i % 8));
+    }
+  }
+  for (uint8_t i = 0; i < layout_.analogs; ++i) {
+    buffer[layout_.analogOffset(i)] = analogs_[i]->value();
+  }
+}
+
+void Device::report() {
+  const uint8_t length = layout_.inputLength();
+  if (length == 0) {
+    return;
+  }
+  uint8_t state[63];
+  currentState(state);
+
+  bool turning = false;
+  for (uint8_t i = 0; i < layout_.encoders; ++i) {
+    turning = turning || pendingRotation_[i] != 0;
+  }
+  const bool changed = !everSent_ || turning || memcmp(state, sent_, length) != 0;
+#if ANYDECK_USB_STRESS
+  // A report every 10 ms whether anything changed or not, to check that
+  // reports and display packets at the same time keep the device on the bus.
+  // Arduino core 2.0.17's USB driver lost it within 0.5 to 10 s of this.
+  (void)changed;
+  static uint32_t lastStressMs = 0;
+  if (millis() - lastStressMs < 10 || !hid_.ready()) {
+    return;
+  }
+  lastStressMs = millis();
+#else
+  if (!changed || !hid_.ready()) {
+    return;
+  }
+#endif
+
+  // One report carries at most a full byte of rotation per encoder. Anything
+  // beyond that stays in the accumulator and goes out with the next report
+  // rather than being clipped, which keeps a fast spin accurate.
+  uint8_t payload[63];
+  memcpy(payload, state, length);
+  int16_t rotation[kMaxEncoders] = {};
+  for (uint8_t i = 0; i < layout_.encoders; ++i) {
+    rotation[i] = constrain(pendingRotation_[i], -127, 127);
+    const uint8_t at = layout_.encoderOffset(i) + (layout_.encoderHasButton[i] ? 1 : 0);
+    payload[at] = static_cast<uint8_t>(static_cast<int8_t>(rotation[i]));
+  }
+
+  // Queued is sent. tud_hid_n_report() hands the report to the endpoint and
+  // returns at once; it fails only when the endpoint is still busy or the host
+  // is not listening, and then nothing went out. USBHID::SendReport() wraps the
+  // same call in a wait for the host to collect the report, and answers false
+  // when that wait runs out - with the report already on its way. Kept and sent
+  // again, the same rotation arrived twice. Not waiting also means a slow host
+  // can no longer hold the loop for 100 ms.
+  if (!tud_hid_n_report(0, kReportInput, payload, length)) {
+    return;  // nothing went out; keep the state and try again next pass
+  }
+
+  for (uint8_t i = 0; i < layout_.encoders; ++i) {
+    pendingRotation_[i] -= rotation[i];
+  }
+  memcpy(sent_, state, length);
+  everSent_ = true;
+}
+
+// --- the USB task ----------------------------------------------------------------
+
+uint16_t Device::_onGetDescriptor(uint8_t* buffer) {
+  memcpy(buffer, descriptor_, descriptorLength_);
+  return descriptorLength_;
+}
+
+uint16_t Device::_onGetFeature(uint8_t reportId, uint8_t* buffer, uint16_t length) {
+  // The core hands every GET_REPORT here, whatever its type - so this also
+  // answers a host asking for the input report, which is how a program that
+  // opens the device late learns where everything stands. Asking is not
+  // turning: the rotation is 0, and what is pending still goes out with the
+  // next report.
+  if (reportId == kReportInput) {
+    const uint8_t inputLength = layout_.inputLength();
+    if (inputLength == 0 || length < inputLength) {
+      return 0;
+    }
+    currentState(buffer);
+    return inputLength;
+  }
+  if (reportId == kReportFastButtons) {
+    const uint8_t bytes = layout_.fastButtonBytes();
+    if (bytes == 0 || length < bytes) {
+      return 0;
+    }
+    portENTER_CRITICAL(&lock_);
+    memcpy(buffer, fastButtons_, bytes);
+    portEXIT_CRITICAL(&lock_);
+    return bytes;
+  }
+  if (reportId == kReportCapabilities) {
+    return capabilities(buffer, length);
+  }
+  return 0;
+}
+
+uint16_t Device::capabilities(uint8_t* buffer, uint16_t length) const {
+  // Mandatory fields first, then the optional ones in a fixed order: the
+  // length byte says how far this device got, and a reader takes the
+  // documented default for everything past it. This sends all of them.
+  uint8_t display[13] = {};
+  uint8_t displayLength = 0;
+  if (display_ != nullptr) {
+    const DisplayConfig& config = display_->config();
+    const uint16_t width = static_cast<uint16_t>(display_->width());
+    const uint16_t height = static_cast<uint16_t>(display_->height());
+    const uint8_t entry[] = {
+        static_cast<uint8_t>(width & 0xFF),
+        static_cast<uint8_t>(width >> 8),
+        static_cast<uint8_t>(height & 0xFF),
+        static_cast<uint8_t>(height >> 8),
+        kPixelFormatRgb565,
+        0,  // display index
+        config.rotation,
+        config.cornerRadius,
+        static_cast<uint8_t>(config.physicalWidthTenthMm & 0xFF),
+        static_cast<uint8_t>(config.physicalWidthTenthMm >> 8),
+        static_cast<uint8_t>(config.physicalHeightTenthMm & 0xFF),
+        static_cast<uint8_t>(config.physicalHeightTenthMm >> 8),
+        static_cast<uint8_t>(kFlagPieces | (display_->dimmable() ? kFlagDimmable : 0)),
+    };
+    memcpy(display, entry, sizeof(entry));
+    displayLength = sizeof(entry);
+  }
+
+  const uint16_t needed = 2 + 2 + (displayLength > 0 ? 2 + displayLength : 0) + 2;
+  if (length < needed) {
+    return 0;
+  }
+
+  uint16_t at = 0;
+  buffer[at++] = kEntryDeviceInfo;
+  buffer[at++] = 2;
+  buffer[at++] = kProtocolVersion;
+  buffer[at++] = displayLength > 0 ? 1 : 0;  // display entries that follow
+
+  if (displayLength > 0) {
+    buffer[at++] = kEntryDisplay;
+    buffer[at++] = displayLength;
+    memcpy(buffer + at, display, displayLength);
+    at += displayLength;
+  }
+
+  buffer[at++] = kEntryEnd;
+  buffer[at++] = 0;
+  return at;
+}
+
+void Device::_onSetFeature(uint8_t reportId, const uint8_t* buffer, uint16_t length) {
+  // The core hands every SET_REPORT over the control pipe here, output
+  // reports included - a host without the OUT endpoint would send the
+  // display data this way.
+  if (reportId == kReportDisplay) {
+    _onOutput(reportId, buffer, length);
+    return;
+  }
+  const uint8_t bytes = layout_.fastButtonBytes();
+  if (reportId != kReportFastButtons || length == 0 || bytes == 0) {
+    return;
+  }
+  // TinyUSB hands the report over without its id. Should a host's id still be
+  // in front of it, the bytes after it are the setting.
+  if (length > bytes && buffer[0] == kReportFastButtons) {
+    ++buffer;
+    --length;
+  }
+  // Taken at once, so the PC reading it back straight away sees what it set,
+  // without the bits of buttons this device does not have. The main loop
+  // applies it to the inputs and stores it.
+  uint8_t mask[kFastButtonBytes] = {};
+  memcpy(mask, buffer, length < bytes ? length : bytes);
+  const uint8_t buttons = layout_.buttons();
+  if (buttons % 8 != 0) {
+    mask[bytes - 1] &= static_cast<uint8_t>((1u << (buttons % 8)) - 1);
+  }
+  portENTER_CRITICAL(&lock_);
+  memcpy(fastButtons_, mask, sizeof(fastButtons_));
+  fastChanged_ = true;
+  portEXIT_CRITICAL(&lock_);
+}
+
+void Device::_onOutput(uint8_t reportId, const uint8_t* buffer, uint16_t length) {
+  // Written over the interrupt OUT endpoint, which is what hidapi uses on
+  // every system when the interface has one.
+  if (reportId == kReportDisplay && display_ != nullptr) {
+    feed_.receive(buffer, length);
+  }
+}
+
+// --- report 0x11 (main loop) ---------------------------------------------------
+
+void Device::applyFastButtons(const uint8_t* mask) {
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < layout_.keys; ++i) {
+    keys_[i]->setFast(isSet(mask, n++));
+  }
+  for (uint8_t i = 0; i < layout_.encoders; ++i) {
+    if (layout_.encoderHasButton[i]) {
+      encoders_[i]->setButtonFast(isSet(mask, n++));
+    }
+  }
+  for (uint8_t i = 0; i < layout_.toggles; ++i) {
+    toggles_[i]->setFast(isSet(mask, n++));
+  }
+}
+
+void Device::storeFastButtons(const uint8_t* mask) {
+  const uint8_t bytes = layout_.fastButtonBytes();
+  if (bytes > 0) {
+    settings_.putBytes(kFastButtonsKey, mask, bytes);
+  }
+}
+
+// --- the serial report -----------------------------------------------------------
+
+void Device::reportOverSerial() {
+  // Nothing goes out while no one listens - CDC needs the host to open the
+  // port.
+  static bool listening = false;
+  static uint32_t lastMs = 0;
+  const bool now = static_cast<bool>(Serial);
+  if (!now) {
+    listening = false;
+    return;
+  }
+  if (listening && millis() - lastMs < 10000) {
+    return;
+  }
+  listening = true;
+  lastMs = millis();
+  Serial.printf("started because: %s (%d), up %lu s\n", reasonName(startedBecause_),
+                static_cast<int>(startedBecause_), static_cast<unsigned long>(millis() / 1000));
+  Serial.printf("free: internal %u B (largest %u), PSRAM %u B (largest %u)\n",
+                heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+  if (display_ != nullptr) {
+    Serial.printf("display feed: %lu refused for memory, %lu dropped\n",
+                  static_cast<unsigned long>(feed_.refusedForMemory()), static_cast<unsigned long>(feed_.dropped()));
+  }
+}
+
+}  // namespace anydeck

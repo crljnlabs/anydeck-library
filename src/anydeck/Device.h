@@ -1,0 +1,144 @@
+// The device: everything anydeck's device contract asks for.
+
+#pragma once
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include <USBHID.h>
+#include <esp_system.h>
+
+#include "AnalogInput.h"
+#include "Display.h"
+#include "DisplayFeed.h"
+#include "Key.h"
+#include "Layout.h"
+#include "OwnScreen.h"
+#include "RotaryEncoder.h"
+#include "StatusScreen.h"
+
+namespace anydeck {
+
+// Who the device is over USB.
+struct Identity {
+  // Who made the device - you, not the chip's maker.
+  const char* manufacturer = nullptr;
+  // What anydeck calls a new device until somebody renames it.
+  const char* product = nullptr;
+  // 0 keeps the board's own: Espressif's 0x303A and 0x1001 on an ESP32-S3.
+  // anydeck does not pick devices by them; the serial number tells units
+  // apart.
+  uint16_t vendorId = 0;
+  uint16_t productId = 0;
+  // nullptr keeps the chip's MAC address, which is unique per unit - what the
+  // contract asks for. Only set it when you have something better.
+  const char* serialNumber = nullptr;
+};
+
+// The device as anydeck sees it.
+//
+// Declare it as a global, after its parts, and hand it every part:
+//
+//   anydeck::Key key1(7);
+//   anydeck::RotaryEncoder knob(12, 13, 11);
+//   Anydeck device({.manufacturer = "me", .product = "my-pad"}, key1, knob);
+//
+// A global, and the parts in its constructor rather than added in setup():
+// the Arduino core starts USB before setup() runs, and the PC reads what the
+// device is made of the moment it is plugged in. The order of the parts is
+// the order of the buttons anydeck sees: keys, encoders and toggle switches
+// each in the order given.
+class Device : public USBHIDDevice {
+ public:
+  template <typename... Parts>
+  explicit Device(const Identity& identity, Parts&... parts) : identity_(identity) {
+    (add(parts), ...);
+    finish();
+  }
+
+  // Call from setup(): brings up the display and the inputs, and restores
+  // which buttons report at once.
+  void begin();
+  // Call from loop(), and keep the loop free of long waits: it reads the
+  // inputs, reports them, and draws what the PC sent.
+  void loop();
+
+  // What the display shows while the PC does not draw. The library's
+  // StatusScreen unless set; nullptr leaves the display dark. Call before
+  // begin().
+  void setOwnScreen(OwnScreen* screen) { ownScreen_ = screen; }
+
+  // Once a serial monitor is open, and every 10 s while it is: why the chip
+  // started, how much memory is free, what the display feed refused. On by
+  // default.
+  void setSerialReport(bool on) { serialReport_ = on; }
+
+  // True while the PC listens.
+  bool connected() { return hid_.ready(); }
+
+  // --- USBHIDDevice: called on the USB task ---------------------------------
+  uint16_t _onGetDescriptor(uint8_t* buffer) override;
+  uint16_t _onGetFeature(uint8_t reportId, uint8_t* buffer, uint16_t length) override;
+  void _onOutput(uint8_t reportId, const uint8_t* buffer, uint16_t length) override;
+  void _onSetFeature(uint8_t reportId, const uint8_t* buffer, uint16_t length) override;
+
+ private:
+  void add(Key& key);
+  void add(RotaryEncoder& encoder);
+  void add(ToggleSwitch& toggle);
+  void add(Potentiometer& analog) { addAnalog(analog); }
+  void add(Fader& analog) { addAnalog(analog); }
+  void add(Display& display);
+  void addAnalog(detail::AnalogInput& analog);
+  // Builds the report descriptor and registers the interface and the names.
+  void finish();
+
+  // Report 0x01's payload as things stand, rotation left at 0.
+  void currentState(uint8_t* buffer) const;
+  // Sends report 0x01 if anything changed and the PC listens.
+  void report();
+
+  uint16_t capabilities(uint8_t* buffer, uint16_t length) const;
+  // Bit n of the fast-buttons report to the parts, button n + 1.
+  void applyFastButtons(const uint8_t* mask);
+  void storeFastButtons(const uint8_t* mask);
+  void reportOverSerial();
+
+  Identity identity_;
+
+  Key* keys_[kMaxKeys] = {};
+  RotaryEncoder* encoders_[kMaxEncoders] = {};
+  ToggleSwitch* toggles_[kMaxToggles] = {};
+  detail::AnalogInput* analogs_[kMaxAnalogs] = {};
+  Display* display_ = nullptr;
+  detail::Layout layout_;
+  // Parts beyond the limits, named in the serial log at begin().
+  uint8_t leftOut_ = 0;
+
+  uint8_t descriptor_[kMaxDescriptor] = {};
+  uint16_t descriptorLength_ = 0;
+
+  USBHID hid_;
+  detail::DisplayFeed feed_;
+  StatusScreen statusScreen_{0, 0};
+  OwnScreen* ownScreen_ = &statusScreen_;
+  bool serialReport_ = true;
+
+  // --- report 0x01 (main loop) ----------------------------------------------
+  // Detents since the last report, per encoder. Accumulates, so nothing is
+  // lost between two reports even when a knob is spun quickly.
+  int16_t pendingRotation_[kMaxEncoders] = {};
+  uint8_t sent_[63] = {};
+  bool everSent_ = false;
+
+  // --- report 0x11 ----------------------------------------------------------
+  // Written by the USB task when the PC sets it, read by the main loop, both
+  // under lock_.
+  uint8_t fastButtons_[kFastButtonBytes] = {};
+  bool fastChanged_ = false;
+  portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
+  Preferences settings_;
+
+  esp_reset_reason_t startedBecause_ = ESP_RST_UNKNOWN;
+};
+
+}  // namespace anydeck
