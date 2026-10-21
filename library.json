@@ -1,6 +1,6 @@
 {
   "name": "anydeck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Build a USB keypad, knob box or screen that anydeck understands by naming its parts: keys, rotary encoders, a display. The library speaks anydeck's device contract.",
   "keywords": "anydeck, hid, usb, keypad, macropad, rotary encoder, display, esp32-s3",
   "repository": {
