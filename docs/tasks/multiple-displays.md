@@ -40,3 +40,8 @@ the library on LovyanGFX, then two displays on one device.
    capability entry each, the display number in the feed.
 4. Two displays on one test device with anydeck: both drawn, brightness each,
    what a full picture on both costs.
+5. **"Own screen" per display** (wanted, agreed 2026-10-21): 0x05 gets the
+   display number as its payload, so anydeck can hand back one display and
+   keep drawing on the other. A contract change on both sides; a device that
+   reads no payload byte could take it as "all displays", which keeps older
+   firmware working.
