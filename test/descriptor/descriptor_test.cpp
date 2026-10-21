@@ -1,0 +1,94 @@
+// Checks the generated report descriptor on a PC, no board needed:
+//
+//   c++ -std=c++17 -I src test/descriptor/descriptor_test.cpp src/anydeck/Layout.cpp -o /tmp/descriptor_test && /tmp/descriptor_test
+//
+// Six keys, one encoder with a click and a display have to give exactly the
+// crljn keypad's descriptor from before the library: anydeck names every
+// element after its usages, so a changed byte can make a known device a
+// different one.
+
+#include <stdio.h>
+#include <string.h>
+
+#include "anydeck/Layout.h"
+
+using anydeck::detail::Layout;
+
+namespace {
+
+const uint8_t kKeypad[] = {
+    0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x01,
+    // keys
+    0x06, 0x00, 0xFF, 0x09, 0x02, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x06, 0x15, 0x00,
+    0x25, 0x01, 0x75, 0x01, 0x95, 0x06, 0x81, 0x02, 0x75, 0x02, 0x95, 0x01, 0x81, 0x03, 0xC0,
+    // encoder
+    0x06, 0x00, 0xFF, 0x09, 0x03, 0xA1, 0x00, 0x05, 0x09, 0x09, 0x07, 0x15, 0x00, 0x25, 0x01,
+    0x75, 0x01, 0x95, 0x01, 0x81, 0x02, 0x75, 0x07, 0x95, 0x01, 0x81, 0x03, 0x05, 0x01, 0x09,
+    0x37, 0x15, 0x81, 0x25, 0x7F, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xC0,
+    // capabilities
+    0x85, 0x10, 0x06, 0x00, 0xFF, 0x09, 0x10, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95,
+    0x3F, 0xB1, 0x02,
+    // fast buttons
+    0x85, 0x11, 0x09, 0x11, 0x75, 0x08, 0x95, 0x01, 0xB1, 0x02,
+    // display
+    0x85, 0x20, 0x09, 0x20, 0x75, 0x08, 0x95, 0x3F, 0x91, 0x02,
+    0xC0,
+};
+
+int failures = 0;
+
+void expect(bool ok, const char* what) {
+  printf("%s  %s\n", ok ? "ok  " : "FAIL", what);
+  failures += ok ? 0 : 1;
+}
+
+}  // namespace
+
+int main() {
+  uint8_t out[anydeck::kMaxDescriptor];
+
+  Layout keypad;
+  keypad.keys = 6;
+  keypad.encoders = 1;
+  keypad.encoderHasButton[0] = true;
+  keypad.display = true;
+  const uint16_t length = anydeck::detail::buildDescriptor(keypad, out);
+  expect(length == sizeof(kKeypad), "keypad: 120 bytes, as before");
+  expect(length == sizeof(kKeypad) && memcmp(out, kKeypad, length) == 0, "keypad: the same bytes as before");
+  if (length != sizeof(kKeypad) || memcmp(out, kKeypad, length) != 0) {
+    for (uint16_t i = 0; i < length; ++i) {
+      printf("%02X%s", out[i], i < sizeof(kKeypad) && out[i] == kKeypad[i] ? " " : "*");
+    }
+    printf("\n");
+  }
+  expect(keypad.inputLength() == 3, "keypad: report 0x01 is keys, click, turn");
+  expect(keypad.encoderOffset(0) == 1, "keypad: the click is the second byte");
+  expect(keypad.buttons() == 7 && keypad.fastButtonBytes() == 1, "keypad: 7 buttons, one byte of fast buttons");
+
+  // The largest device the limits allow still fits its buffers and one report.
+  Layout largest;
+  largest.keys = anydeck::kMaxKeys;
+  largest.encoders = anydeck::kMaxEncoders;
+  for (bool& has : largest.encoderHasButton) has = true;
+  largest.toggles = anydeck::kMaxToggles;
+  largest.analogs = anydeck::kMaxAnalogs;
+  for (uint8_t& usage : largest.analogUsage) usage = anydeck::detail::kUsageDial;
+  largest.display = true;
+  const uint16_t largestLength = anydeck::detail::buildDescriptor(largest, out);
+  expect(largestLength <= anydeck::kMaxDescriptor, "largest: descriptor fits its buffer");
+  expect(largest.inputLength() <= 63, "largest: report 0x01 fits 63 bytes");
+  expect(largest.fastButtonBytes() <= anydeck::kFastButtonBytes, "largest: fast buttons fit");
+  printf("      largest: %u bytes of descriptor, %u of report 0x01\n", largestLength, largest.inputLength());
+
+  // An encoder without a click is a dial alone; nine keys take two bytes.
+  Layout other;
+  other.keys = 9;
+  other.encoders = 2;
+  other.encoderHasButton[0] = false;
+  other.encoderHasButton[1] = true;
+  expect(other.encoderOffset(0) == 2 && other.encoderOffset(1) == 3, "nine keys, two encoders: offsets");
+  expect(other.inputLength() == 5, "nine keys, two encoders: five bytes");
+  expect(other.buttons() == 10 && other.fastButtonBytes() == 2, "nine keys, two encoders: ten buttons");
+
+  return failures == 0 ? 0 : 1;
+}
