@@ -24,6 +24,14 @@ constexpr uint8_t kAliveBrightness = 40;
 // Without rounded corners a small margin still keeps text off the edge.
 constexpr int16_t kSquareInset = 4;
 
+// The MIPI commands every TFT_eSPI driver answers to.
+constexpr uint8_t kSleepIn = 0x10;
+constexpr uint8_t kSleepOut = 0x11;
+// After sleep-out the panel needs 5 ms before the next command, and 120 ms
+// before it may be sent to sleep again (ST7789 datasheet, "Sleep Out").
+constexpr uint32_t kWakeSettleMs = 5;
+constexpr uint32_t kAwakeAtLeastMs = 120;
+
 }  // namespace
 
 void Display::begin() {
@@ -38,13 +46,45 @@ void Display::begin() {
   tft_.init();
   tft_.setRotation(config_.rotation);
   tft_.fillScreen(TFT_BLACK);
+  begun_ = true;
+  panelAwake_ = true;
+  panelWokeMs_ = millis();
 }
 
 void Display::setBrightness(uint8_t brightness) {
+  // Light off before the panel sleeps, and the panel awake before the light
+  // comes on: neither moment shows a blank panel lit.
+  if (brightness > 0) {
+    setPanelAwake(true);
+  }
   brightness_ = brightness;
   if (dimmable()) {
     ledcWrite(config_.backlightPin, brightness);
   }
+  if (brightness == 0) {
+    setPanelAwake(false);
+  }
+}
+
+void Display::setPanelAwake(bool awake) {
+  if (!begun_ || awake == panelAwake_) {
+    return;
+  }
+  tft_.startWrite();
+  if (awake) {
+    tft_.writecommand(kSleepOut);
+    tft_.endWrite();
+    delay(kWakeSettleMs);
+    panelWokeMs_ = millis();
+  } else {
+    const uint32_t awakeFor = millis() - panelWokeMs_;
+    if (awakeFor < kAwakeAtLeastMs) {
+      delay(kAwakeAtLeastMs - awakeFor);
+    }
+    tft_.writecommand(kSleepIn);
+    tft_.endWrite();
+  }
+  panelAwake_ = awake;
 }
 
 void Display::fadeBrightness(uint8_t target, uint16_t durationMs) {

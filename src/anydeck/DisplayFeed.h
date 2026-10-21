@@ -59,10 +59,20 @@ class DisplayFeed {
   // From the USB task: one report 0x20 without its id.
   void receive(const uint8_t* packet, uint16_t length);
 
-  // From the main loop: puts together and pushes what a "show" asked for,
-  // applies the brightness, frees what was replaced. True while the PC's
-  // picture is on the panel - the own screen must not draw then.
+  // From the main loop: puts together and pushes what a "show" asked for and
+  // frees what was replaced. True while the PC's picture is on the panel - the
+  // own screen must not draw then.
   bool update();
+
+  // From the main loop: the brightness the PC asked for since the last call,
+  // or -1. The device applies it: asleep, it keeps it for the wake.
+  int16_t takeBrightness();
+
+  // While held, pictures are put together but not pushed - the boot screen is
+  // on the panel. Released, the whole of the last picture goes out at once.
+  void setHeld(bool held) { held_ = held; }
+  // A "show" has come since the start, held or not.
+  bool hasPicture() const { return everShown_; }
 
   // From the main loop: the PC asked for the device's own screen back, once.
   bool takeOwnScreenRequest();
@@ -147,7 +157,14 @@ class DisplayFeed {
   void* garbage_[kGarbage] = {};
   uint16_t garbageCount_ = 0;
 
-  bool active_ = false;  // the PC's picture is on the panel (loop only)
+  void push(int16_t left, int16_t top, int16_t right, int16_t bottom);
+
+  // --- loop only ------------------------------------------------------------
+  bool active_ = false;  // the PC's picture is on the panel
+  bool held_ = false;
+  bool pushAll_ = false;
+  bool everShown_ = false;
+  int16_t brightness_ = -1;
 
   std::atomic<uint32_t> refusedForMemory_{0};
   std::atomic<uint32_t> dropped_{0};

@@ -33,6 +33,15 @@ struct DisplayConfig {
   // The backlight fades in to this at the start, over fadeInMs.
   uint8_t brightness = 220;
   uint16_t fadeInMs = 400;
+
+  // While the device shows its own screen, the display goes to sleep after
+  // this long without a key, a turn or a picture from the PC; the next one
+  // wakes it. 0 keeps it on. While the PC draws, the PC decides.
+  uint32_t sleepAfterMs = 0;
+
+  // The boot screen: anydeck's logo turning to face you and the name coming
+  // out, then a loading wheel until the PC's first picture.
+  bool bootScreen = true;
 };
 
 // Owns the panel, its orientation and its backlight, and hands out the
@@ -52,7 +61,8 @@ class Display {
 
   bool dimmable() const { return config_.backlightPin >= 0; }
 
-  // 0 = off, 255 = full brightness.
+  // 0 = off, 255 = full brightness. 0 also puts the panel itself to sleep,
+  // and anything above 0 wakes it; it keeps its picture meanwhile.
   void setBrightness(uint8_t brightness);
   uint8_t brightness() const { return brightness_; }
   // Ramps the backlight to `target` over `durationMs`, blocking.
@@ -75,10 +85,15 @@ class Display {
   friend class Device;
 
   void begin();
+  // The panel's own sleep: its driver stops, its memory keeps the picture.
+  void setPanelAwake(bool awake);
 
   DisplayConfig config_;
   TFT_eSPI tft_;
   uint8_t brightness_ = 0;
+  bool begun_ = false;
+  bool panelAwake_ = true;
+  uint32_t panelWokeMs_ = 0;
 };
 
 }  // namespace anydeck

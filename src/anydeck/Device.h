@@ -14,6 +14,7 @@
 #include "Layout.h"
 #include "OwnScreen.h"
 #include "RotaryEncoder.h"
+#include "BootScreen.h"
 #include "StatusScreen.h"
 
 namespace anydeck {
@@ -32,6 +33,9 @@ struct Identity {
   // nullptr keeps the chip's MAC address, which is unique per unit - what the
   // contract asks for. Only set it when you have something better.
   const char* serialNumber = nullptr;
+  // While the computer sleeps, a key or a turn wakes it - if the computer
+  // allows it, which it decides when it goes to sleep.
+  bool canWakeComputer = false;
 };
 
 // The device as anydeck sees it.
@@ -103,6 +107,19 @@ class Device : public USBHIDDevice {
   void storeFastButtons(const uint8_t* mask);
   void reportOverSerial();
 
+  // --- sleep ------------------------------------------------------------------
+  // awake; the display asleep after sleepAfterMs on the own screen; or the
+  // whole device frugal while the computer has suspended the USB bus.
+  enum class Power : uint8_t { kAwake, kDisplayAsleep, kSuspended };
+  void updatePower(bool activity, bool ownScreenShown);
+  void applyPcBrightness();
+  void sleepDisplay();
+  void wakeDisplay();
+
+  // --- the boot screen -------------------------------------------------------
+  void updateBoot();
+  void endBoot();
+
   Identity identity_;
 
   Key* keys_[kMaxKeys] = {};
@@ -139,6 +156,14 @@ class Device : public USBHIDDevice {
   Preferences settings_;
 
   esp_reset_reason_t startedBecause_ = ESP_RST_UNKNOWN;
+
+  Power power_ = Power::kAwake;
+  uint32_t lastActivityMs_ = 0;
+  uint8_t brightnessAwake_ = 0;  // what a wake restores
+  uint32_t cpuMhzAwake_ = 240;
+
+  detail::Boot* boot_ = nullptr;  // set by add(Display&)
+  bool booting_ = false;
 };
 
 }  // namespace anydeck

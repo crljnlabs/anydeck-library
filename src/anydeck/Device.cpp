@@ -3,6 +3,7 @@
 #include <USB.h>
 #include <esp_heap_caps.h>
 #include <esp_private/startup_internal.h>
+#include <tusb.h>
 
 // 1 builds the USB stress test (see report()): a report every 10 ms whether
 // anything changed or not.
@@ -45,6 +46,14 @@ constexpr uint8_t kFlagPieces = 1u << 5;
 constexpr const char* kSettingsNamespace = "anydeck";
 constexpr const char* kFastButtonsKey = "fast-buttons";
 
+// While the computer sleeps: the processor's speed, and how long the loop
+// waits between two looks at the inputs.
+constexpr uint32_t kSuspendedCpuMhz = 80;
+constexpr uint32_t kSuspendedPassMs = 10;
+
+// How long the boot screen's wheel turns for a PC that does not draw.
+constexpr uint32_t kBootWaitMs = 8000;
+
 bool isSet(const uint8_t* mask, uint8_t n) { return (mask[n / 8] >> (n % 8)) & 1; }
 
 const char* reasonName(esp_reset_reason_t reason) {
@@ -86,6 +95,9 @@ ESP_SYSTEM_INIT_FN(anydeck_usb_identity, SECONDARY, BIT(0), 999) {
   }
   if (gIdentity->serialNumber != nullptr) {
     USB.serialNumber(gIdentity->serialNumber);
+  }
+  if (gIdentity->canWakeComputer) {
+    USB.usbAttributes(USB.usbAttributes() | TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP);
   }
   return ESP_OK;
 }
@@ -135,6 +147,8 @@ void Device::add(Display& display) {
   }
   display_ = &display;
   layout_.display = true;
+  static detail::BootScreen boot;
+  boot_ = &boot;
 }
 
 void Device::finish() {
@@ -161,16 +175,26 @@ void Device::begin() {
 
   if (display_ != nullptr) {
     display_->begin();
-    if (ownScreen_ != nullptr) {
-      ownScreen_->begin(*display_);
+    const DisplayConfig& config = display_->config();
+    // The boot screen fades its logo in itself, on a ground that is nearly
+    // black: the light can come up at once.
+    booting_ = config.bootScreen && boot_ != nullptr && boot_->begin(*display_);
+    if (booting_) {
+      display_->setBrightness(config.brightness);
+      feed_.setHeld(true);
+    } else {
+      if (ownScreen_ != nullptr) {
+        ownScreen_->begin(*display_);
+      }
+      display_->fadeBrightness(config.brightness, display_->dimmable() ? config.fadeInMs : 0);
     }
-    if (display_->dimmable()) {
-      display_->fadeBrightness(display_->config().brightness, display_->config().fadeInMs);
-    }
+    brightnessAwake_ = config.brightness;
     if (!feed_.begin(*display_)) {
       Serial.println("no memory for the display feed: the PC cannot draw");
     }
   }
+  cpuMhzAwake_ = getCpuFrequencyMhz();
+  lastActivityMs_ = millis();
 
   hid_.begin();
 
@@ -210,6 +234,7 @@ void Device::begin() {
 
 void Device::loop() {
   using Event = detail::DebouncedInput::Event;
+  bool activity = false;
 
   for (uint8_t i = 0; i < layout_.encoders; ++i) {
     RotaryEncoder& encoder = *encoders_[i];
@@ -220,43 +245,64 @@ void Device::loop() {
     for (int32_t n = steps > 0 ? steps : -steps; n > 0; --n) {
       encoder.step(direction);
       pendingRotation_[i] += direction;
+      activity = true;
       if (ownScreen_ != nullptr) {
         ownScreen_->onEncoderTurn(i, direction, encoder.position());
       }
     }
     const Event event = encoder.updateButton();
-    if (event != Event::kNone && ownScreen_ != nullptr) {
-      ownScreen_->onEncoderButton(i, event == Event::kPressed);
+    if (event != Event::kNone) {
+      activity = true;
+      if (ownScreen_ != nullptr) {
+        ownScreen_->onEncoderButton(i, event == Event::kPressed);
+      }
     }
   }
   for (uint8_t i = 0; i < layout_.keys; ++i) {
     const Event event = keys_[i]->update();
-    if (event != Event::kNone && ownScreen_ != nullptr) {
-      ownScreen_->onKey(i, event == Event::kPressed);
+    if (event != Event::kNone) {
+      activity = true;
+      if (ownScreen_ != nullptr) {
+        ownScreen_->onKey(i, event == Event::kPressed);
+      }
     }
   }
   for (uint8_t i = 0; i < layout_.toggles; ++i) {
-    toggles_[i]->update();
+    activity = toggles_[i]->update() != Event::kNone || activity;
   }
   for (uint8_t i = 0; i < layout_.analogs; ++i) {
-    analogs_[i]->update();
+    activity = analogs_[i]->update() || activity;
   }
 
+  bool ownScreenShown = false;
   if (display_ != nullptr) {
     if (feed_.takeOwnScreenRequest()) {
-      if (ownScreen_ != nullptr) {
+      if (booting_) {
+        endBoot();  // ends on the own screen, drawn there
+      } else if (ownScreen_ != nullptr) {
         ownScreen_->begin(*display_);
       } else {
         display_->tft().fillScreen(TFT_BLACK);
       }
+      lastActivityMs_ = millis();
     }
-    if (!feed_.update() && ownScreen_ != nullptr) {
+    applyPcBrightness();
+    if (booting_) {
+      updateBoot();
+    }
+    const bool pcPicture = feed_.update();
+    ownScreenShown = !booting_ && !pcPicture;
+    if (ownScreenShown && ownScreen_ != nullptr && power_ == Power::kAwake) {
       ownScreen_->update();
     }
   }
 
+  updatePower(activity, ownScreenShown);
+
   report();
-  if (serialReport_) {
+  // Not while the computer sleeps: the serial port cannot drain then, and a
+  // write would wait for it.
+  if (serialReport_ && power_ != Power::kSuspended) {
     reportOverSerial();
   }
 
@@ -270,6 +316,114 @@ void Device::loop() {
     applyFastButtons(fast);
     storeFastButtons(fast);
   }
+
+  if (power_ == Power::kSuspended) {
+    // Nothing to report and nothing to draw: the loop only looks at the inputs
+    // now and then, and the processor waits for an interrupt in between.
+    delay(kSuspendedPassMs);
+  }
+}
+
+// --- sleep -----------------------------------------------------------------------
+
+void Device::applyPcBrightness() {
+  const int16_t brightness = feed_.takeBrightness();
+  if (brightness < 0) {
+    return;
+  }
+  // The PC decides about a display it set: asleep, the value waits for the
+  // wake; awake, it takes effect - 0 putting the panel to sleep as well.
+  brightnessAwake_ = static_cast<uint8_t>(brightness);
+  if (power_ == Power::kAwake) {
+    display_->setBrightness(brightnessAwake_);
+  }
+}
+
+void Device::sleepDisplay() {
+  display_->setBrightness(0);
+  power_ = Power::kDisplayAsleep;
+}
+
+void Device::wakeDisplay() {
+  display_->setBrightness(brightnessAwake_);
+  power_ = Power::kAwake;
+}
+
+void Device::updatePower(bool activity, bool ownScreenShown) {
+  const uint32_t now = millis();
+  if (activity) {
+    lastActivityMs_ = now;
+  }
+
+  // The computer has suspended the bus: it sleeps, or it is off with the port
+  // still powered. TinyUSB only says so once the computer had addressed the
+  // device, so a power bank does not count.
+  if (tud_suspended()) {
+    if (power_ != Power::kSuspended) {
+      if (display_ != nullptr) {
+        display_->setBrightness(0);
+      }
+      // Not below 80 MHz: lower, the processor runs off the crystal, and the
+      // PLL the USB peripheral needs to see the computer wake may stop.
+      setCpuFrequencyMhz(kSuspendedCpuMhz);
+      power_ = Power::kSuspended;
+    }
+    if (activity && identity_.canWakeComputer) {
+      tud_remote_wakeup();  // does nothing unless the computer allowed it
+    }
+    return;
+  }
+
+  if (power_ == Power::kSuspended) {
+    setCpuFrequencyMhz(cpuMhzAwake_);
+    // What was turned to wake the computer is not an action.
+    memset(pendingRotation_, 0, sizeof(pendingRotation_));
+    lastActivityMs_ = now;
+    power_ = Power::kAwake;
+    if (display_ != nullptr) {
+      display_->setBrightness(brightnessAwake_);
+    }
+    return;
+  }
+
+  if (display_ == nullptr) {
+    return;
+  }
+  const uint32_t sleepAfter = display_->config().sleepAfterMs;
+  if (power_ == Power::kDisplayAsleep && (activity || !ownScreenShown)) {
+    wakeDisplay();
+  } else if (power_ == Power::kAwake && sleepAfter > 0 && ownScreenShown && now - lastActivityMs_ >= sleepAfter) {
+    sleepDisplay();
+  }
+}
+
+// --- the boot screen ---------------------------------------------------------------
+
+void Device::updateBoot() {
+  boot_->update();
+  if (!boot_->animationDone()) {
+    return;
+  }
+  // The PC's first picture ends it, shown whole and at once. So does no
+  // computer at all - a power bank - or one that sends nothing: anydeck is not
+  // running there.
+  if (feed_.hasPicture() || !tud_mounted() || boot_->waitingMs() >= kBootWaitMs) {
+    endBoot();
+  }
+}
+
+void Device::endBoot() {
+  booting_ = false;
+  boot_->end();
+  feed_.setHeld(false);
+  if (!feed_.hasPicture()) {
+    if (ownScreen_ != nullptr) {
+      ownScreen_->begin(*display_);
+    } else {
+      display_->tft().fillScreen(TFT_BLACK);
+    }
+  }
+  lastActivityMs_ = millis();
 }
 
 // --- report 0x01 ---------------------------------------------------------------
@@ -532,6 +686,9 @@ void Device::reportOverSerial() {
   Serial.printf("free: internal %u B (largest %u), PSRAM %u B (largest %u)\n",
                 heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+  static const char* const kPowerNames[] = {"awake", "display asleep", "computer asleep"};
+  Serial.printf("power: %s, %lu MHz\n", kPowerNames[static_cast<uint8_t>(power_)],
+                static_cast<unsigned long>(getCpuFrequencyMhz()));
   if (display_ != nullptr) {
     Serial.printf("display feed: %lu refused for memory, %lu dropped\n",
                   static_cast<unsigned long>(feed_.refusedForMemory()), static_cast<unsigned long>(feed_.dropped()));

@@ -398,25 +398,45 @@ bool DisplayFeed::update() {
     free(freeing[i]);
   }
   if (brightness >= 0) {
-    display_->setBrightness(static_cast<uint8_t>(brightness));
+    brightness_ = brightness;
   }
   if (pending) {
     compose(snapshot, left, top, right, bottom);
-    // Row by row out of the frame buffer: a rectangle inside it is not
-    // contiguous. The buffer holds the pixel values themselves; the panel
-    // wants the high byte first, which is what swapping does.
-    TFT_eSPI& tft = display_->tft();
-    const bool swapped = tft.getSwapBytes();
-    tft.setSwapBytes(true);
-    tft.startWrite();
-    for (int16_t y = top; y < bottom; ++y) {
-      tft.pushImage(left, y, right - left, 1, frame_ + y * width_ + left);
+    everShown_ = true;
+    if (held_) {
+      pushAll_ = true;  // composed, shown once the hold ends
+    } else {
+      push(left, top, right, bottom);
+      active_ = true;
     }
-    tft.endWrite();
-    tft.setSwapBytes(swapped);
+  }
+  if (pushAll_ && !held_) {
+    push(0, 0, width_, height_);
+    pushAll_ = false;
     active_ = true;
   }
   return active_;
+}
+
+void DisplayFeed::push(int16_t left, int16_t top, int16_t right, int16_t bottom) {
+  // Row by row out of the frame buffer: a rectangle inside it is not
+  // contiguous. The buffer holds the pixel values themselves; the panel
+  // wants the high byte first, which is what swapping does.
+  TFT_eSPI& tft = display_->tft();
+  const bool swapped = tft.getSwapBytes();
+  tft.setSwapBytes(true);
+  tft.startWrite();
+  for (int16_t y = top; y < bottom; ++y) {
+    tft.pushImage(left, y, right - left, 1, frame_ + y * width_ + left);
+  }
+  tft.endWrite();
+  tft.setSwapBytes(swapped);
+}
+
+int16_t DisplayFeed::takeBrightness() {
+  const int16_t brightness = brightness_;
+  brightness_ = -1;
+  return brightness;
 }
 
 void DisplayFeed::compose(const Piece* pieces, int16_t left, int16_t top, int16_t right, int16_t bottom) {
@@ -491,6 +511,7 @@ bool DisplayFeed::takeOwnScreenRequest() {
   portEXIT_CRITICAL(&lock_);
   if (requested) {
     active_ = false;
+    pushAll_ = false;
   }
   return requested;
 }
