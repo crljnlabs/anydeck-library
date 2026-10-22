@@ -14,13 +14,28 @@
 //   0x05 own screen  the device goes back to drawing its own screen
 //   0x06 clear       display (1): every piece gone
 //   0x07 piece       display, id (1 each), x, y (2 each, signed), width, height
-//                    (2 each), alpha (1: 0 none, 1 one byte per pixel), length
-//                    of the colours, length of the alpha (4 each); the data
+//                    (2 each), form (1), length of the colours, length of the
+//                    alpha (4 each), with form bit 2 a key (8); the data
 //                    follows in 0x02 packets, colours then alpha
 //   0x08 place       display, id, x, y, opacity (0..255), reveal (1), amount
 //                    (2, 0..65535), start, sweep (2 each, degrees, signed),
 //                    centre x, centre y (2 each, from the piece's corner)
 //   0x09 remove      display, id
+//   0x0A keep        display (1), key (8), width, height (2 each), form (1),
+//                    length of the colours, length of the alpha (4 each); the
+//                    data follows - a picture kept, not shown
+//   0x0B use         display, id (1 each), key (8), x, y (2 each, signed):
+//                    the piece shows the kept picture
+//   0x0C forget      display (1), key (8)
+//
+// Form: bit 0 an alpha follows, bit 1 the colours are QOI565 (Qoi565.h)
+// rather than PackBits, bit 2 the picture is also kept under the key.
+//
+// Kept pictures: the PC keeps pictures here under keys of its choosing and
+// shows one again with "use" - a page or a profile seen before comes back
+// without its pixels. The PC keeps count of the room (the capability report
+// says how much); keeping a key again replaces it, "forget" and "clear" let
+// go. A piece showing a kept picture that is forgotten keeps showing it.
 //
 // All numbers little endian. Colours are RGB565, PackBits on whole pixels: a
 // header byte n of 0..127 is followed by n + 1 literal pixels, 128..255 by one
@@ -45,6 +60,7 @@
 #include <atomic>
 
 #include "Display.h"
+#include "Qoi565.h"
 
 namespace anydeck {
 namespace detail {
@@ -78,6 +94,9 @@ class DisplayFeed {
   bool takeOwnScreenRequest();
 
   static constexpr uint8_t kMaxPieces = 64;
+  // Pictures kept at most - the PC keeps none under 4 KB, so the room the
+  // capability report gives (1 MB) holds no more than this.
+  static constexpr uint16_t kMaxKept = 256;
 
   // For the serial report: pieces refused for want of memory, and dropped
   // because a packet was missing or the data ran out.
@@ -96,9 +115,32 @@ class DisplayFeed {
     uint16_t amount = 65535;
     int16_t start = 0, sweep = 360;
     int16_t centreX = 0, centreY = 0;
+    int16_t kept = -1;  // a kept picture it shows, not its own memory; -1 none
+  };
+
+  struct Kept {
+    bool used = false;
+    bool forgotten = false;  // its key is gone; it waits for the pieces showing it
+    uint8_t key[8] = {};
+    uint16_t w = 0, h = 0;
+    uint16_t* colours = nullptr;
+    uint8_t* alpha = nullptr;
+    uint16_t users = 0;  // pieces showing it
   };
 
   void beginPiece(const uint8_t* payload, uint16_t length);
+  void beginKeep(const uint8_t* payload, uint16_t length);
+  bool startIncoming(uint16_t w, uint16_t h, uint8_t form, uint32_t colourBytes, uint32_t alphaBytes);
+  void use(const uint8_t* payload, uint16_t length);
+  void forget(const uint8_t* payload, uint16_t length);
+  // Under lock_: what a piece showed goes - its own memory, or its share of
+  // a kept picture.
+  void release(Piece& piece);
+  // Under lock_: a picture kept under `key`, replacing one there; its index,
+  // or -1 when the table is full.
+  int16_t storeKept(const uint8_t* key, const Piece& picture);
+  int16_t findKept(const uint8_t* key) const;
+  void forgetKept(int16_t index);
   void data(const uint8_t* payload, uint16_t length);
   void decode(uint8_t byte);
   void put(uint16_t value);
@@ -124,11 +166,17 @@ class DisplayFeed {
 
   // Written by the USB task under lock_, read by the loop as a copy.
   Piece pieces_[kMaxPieces];
+  Kept kept_[kMaxKept];
 
   // --- the piece being received (USB task only) ----------------------------
   bool receiving_ = false;
   Piece incoming_;
   uint8_t incomingId_ = 0;
+  bool keepOnly_ = false;      // 0x0A: kept, not shown
+  bool keepIt_ = false;        // 0x07 with form bit 2: shown and kept
+  uint8_t incomingKey_[8] = {};
+  bool qoiColours_ = false;    // the colours come as QOI565
+  Qoi565 qoi_;
   bool inAlpha_ = false;       // decoding the alpha plane, after the colours
   uint32_t bytesLeft_ = 0;     // of the current plane
   uint32_t alphaBytes_ = 0;    // of the alpha plane, to come
@@ -153,7 +201,7 @@ class DisplayFeed {
   int16_t brightnessPending_ = -1;
   bool ownScreenPending_ = false;
 
-  static constexpr uint16_t kGarbage = 2 * kMaxPieces + 8;
+  static constexpr uint16_t kGarbage = 2 * (kMaxPieces + kMaxKept) + 8;
   void* garbage_[kGarbage] = {};
   uint16_t garbageCount_ = 0;
 

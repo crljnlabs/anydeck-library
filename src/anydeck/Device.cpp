@@ -37,9 +37,20 @@ constexpr uint8_t kProtocolVersion = 1;
 constexpr uint8_t kPixelFormatRgb565 = 1;
 
 // Bit 0: the backlight can be dimmed. Bit 5: puts pieces together (report
-// 0x20, DisplayFeed.h). Bits 1 to 4 once meant pixel rectangles.
+// 0x20, DisplayFeed.h). Bit 6: reads colours packed as QOI565. Bit 7: keeps
+// pictures, as many KB as the two bytes after the flags say. Bits 1 to 4
+// once meant pixel rectangles.
 constexpr uint8_t kFlagDimmable = 1u << 0;
 constexpr uint8_t kFlagPieces = 1u << 5;
+constexpr uint8_t kFlagPacks = 1u << 6;
+constexpr uint8_t kFlagKeeps = 1u << 7;
+
+// The room for kept pictures: half the PSRAM, at most 1 MB - the frame and
+// the pieces shown live in the rest.
+uint16_t keepKb() {
+  const uint32_t half = ESP.getPsramSize() / 2 / 1024;
+  return static_cast<uint16_t>(half > 1024 ? 1024 : half);
+}
 
 // --- the fast buttons, kept in flash -----------------------------------------
 // The setting outlives a power cut and needs no PC to come back.
@@ -551,7 +562,7 @@ uint16_t Device::capabilities(uint8_t* buffer, uint16_t length) const {
   // Mandatory fields first, then the optional ones in a fixed order: the
   // length byte says how far this device got, and a reader takes the
   // documented default for everything past it. This sends all of them.
-  uint8_t display[13] = {};
+  uint8_t display[15] = {};
   uint8_t displayLength = 0;
   if (display_ != nullptr) {
     const DisplayConfig& config = display_->config();
@@ -570,7 +581,10 @@ uint16_t Device::capabilities(uint8_t* buffer, uint16_t length) const {
         static_cast<uint8_t>(config.physicalWidthTenthMm >> 8),
         static_cast<uint8_t>(config.physicalHeightTenthMm & 0xFF),
         static_cast<uint8_t>(config.physicalHeightTenthMm >> 8),
-        static_cast<uint8_t>(kFlagPieces | (display_->dimmable() ? kFlagDimmable : 0)),
+        static_cast<uint8_t>(kFlagPieces | kFlagPacks | (keepKb() > 0 ? kFlagKeeps : 0) |
+                             (display_->dimmable() ? kFlagDimmable : 0)),
+        static_cast<uint8_t>(keepKb() & 0xFF),
+        static_cast<uint8_t>(keepKb() >> 8),
     };
     memcpy(display, entry, sizeof(entry));
     displayLength = sizeof(entry);

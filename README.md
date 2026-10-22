@@ -39,7 +39,9 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 - **The display, report `0x20`:** the PC sends pictures in pieces; the
   library assembles them, lays them over each other with their opacity and
   the share shown, and pushes what changed to the panel on "show". Brightness
-  and "own screen" too.
+  and "own screen" too. Photos come packed as QOI565 (about half the bytes),
+  and the library keeps pictures the PC asks it to keep, so a page or a
+  profile seen before comes back without its pixels.
 - **A boot screen:** anydeck's web intro - the cap settling onto the stem,
   the key turning to face you, the name coming out - then a loading wheel
   until the PC's first picture.
@@ -122,7 +124,8 @@ Two more settings, both optional:
 
 The display needs memory for one frame (width x height x 2 bytes) plus the
 pieces the PC sends - PSRAM, which the library uses first. Without it the PC
-cannot draw, and the serial log says so.
+cannot draw, and the serial log says so. Half the PSRAM, at most 1 MB, it
+offers the PC for keeping pictures.
 
 ### Your own screen
 

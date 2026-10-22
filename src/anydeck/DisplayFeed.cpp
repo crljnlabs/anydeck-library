@@ -15,6 +15,14 @@ constexpr uint8_t kClear = 0x06;
 constexpr uint8_t kPiece = 0x07;
 constexpr uint8_t kPlace = 0x08;
 constexpr uint8_t kRemove = 0x09;
+constexpr uint8_t kKeep = 0x0A;
+constexpr uint8_t kUse = 0x0B;
+constexpr uint8_t kForget = 0x0C;
+
+// A piece's form.
+constexpr uint8_t kWithAlpha = 1u << 0;
+constexpr uint8_t kQoi = 1u << 1;
+constexpr uint8_t kKept = 1u << 2;
 
 constexpr uint8_t kWhole = 0;
 constexpr uint8_t kFromLeft = 1;
@@ -74,6 +82,15 @@ void DisplayFeed::receive(const uint8_t* packet, uint16_t length) {
     case kPiece:
       beginPiece(payload, payloadLength);
       break;
+    case kKeep:
+      beginKeep(payload, payloadLength);
+      break;
+    case kUse:
+      use(payload, payloadLength);
+      break;
+    case kForget:
+      forget(payload, payloadLength);
+      break;
     case kData:
       data(payload, payloadLength);
       break;
@@ -119,17 +136,40 @@ void DisplayFeed::beginPiece(const uint8_t* payload, uint16_t length) {
     return;
   }
   const uint8_t id = payload[1];
-  const int16_t x = les16(payload + 2);
-  const int16_t y = les16(payload + 4);
-  const uint16_t w = le16(payload + 6);
-  const uint16_t h = le16(payload + 8);
-  const bool alpha = payload[10] != 0;
-  const uint32_t colourBytes = le32(payload + 11);
-  const uint32_t alphaBytes = le32(payload + 15);
-  const uint32_t pixels = static_cast<uint32_t>(w) * h;
-  if (id >= kMaxPieces || pixels == 0 || pixels > static_cast<uint32_t>(width_) * height_ ||
-      colourBytes == 0 || (alpha && alphaBytes == 0)) {
+  const uint8_t form = payload[10];
+  if (id >= kMaxPieces || ((form & kKept) && length < 27)) {
     return;
+  }
+  if (!startIncoming(le16(payload + 6), le16(payload + 8), form, le32(payload + 11), le32(payload + 15))) {
+    return;
+  }
+  incoming_.x = les16(payload + 2);
+  incoming_.y = les16(payload + 4);
+  incomingId_ = id;
+  keepIt_ = (form & kKept) != 0;
+  if (keepIt_) {
+    memcpy(incomingKey_, payload + 19, sizeof(incomingKey_));
+  }
+}
+
+void DisplayFeed::beginKeep(const uint8_t* payload, uint16_t length) {
+  dropIncoming();
+  if (length < 22 || payload[0] != 0) {
+    return;
+  }
+  if (!startIncoming(le16(payload + 9), le16(payload + 11), payload[13], le32(payload + 14), le32(payload + 18))) {
+    return;
+  }
+  memcpy(incomingKey_, payload + 1, sizeof(incomingKey_));
+  keepOnly_ = true;
+}
+
+bool DisplayFeed::startIncoming(uint16_t w, uint16_t h, uint8_t form, uint32_t colourBytes, uint32_t alphaBytes) {
+  const bool alpha = (form & kWithAlpha) != 0;
+  const uint32_t pixels = static_cast<uint32_t>(w) * h;
+  if (pixels == 0 || pixels > static_cast<uint32_t>(width_) * height_ || colourBytes == 0 ||
+      (alpha && alphaBytes == 0)) {
+    return false;
   }
   incoming_ = Piece();
   incoming_.colours = static_cast<uint16_t*>(bigAlloc(pixels * sizeof(uint16_t)));
@@ -137,13 +177,14 @@ void DisplayFeed::beginPiece(const uint8_t* payload, uint16_t length) {
   if (incoming_.colours == nullptr || (alpha && incoming_.alpha == nullptr)) {
     ++refusedForMemory_;
     dropIncoming();  // no room: the piece is not taken, what was there stays
-    return;
+    return false;
   }
-  incoming_.x = x;
-  incoming_.y = y;
   incoming_.w = w;
   incoming_.h = h;
-  incomingId_ = id;
+  keepOnly_ = false;
+  keepIt_ = false;
+  qoiColours_ = (form & kQoi) != 0;
+  qoi_.reset();
   inAlpha_ = false;
   bytesLeft_ = colourBytes;
   alphaBytes_ = alpha ? alphaBytes : 0;
@@ -154,6 +195,7 @@ void DisplayFeed::beginPiece(const uint8_t* payload, uint16_t length) {
   repeatCount_ = 0;
   needHeader_ = true;
   receiving_ = true;
+  return true;
 }
 
 void DisplayFeed::data(const uint8_t* payload, uint16_t length) {
@@ -194,6 +236,14 @@ void DisplayFeed::data(const uint8_t* payload, uint16_t length) {
 }
 
 void DisplayFeed::decode(uint8_t byte) {
+  if (qoiColours_ && !inAlpha_) {
+    qoi_.feed(byte, [this](uint16_t pixel, uint8_t count) {
+      for (uint8_t i = 0; i < count; ++i) {
+        put(pixel);
+      }
+    });
+    return;
+  }
   if (needHeader_) {
     if (byte < 128) {
       literalsLeft_ = byte + 1;
@@ -245,9 +295,19 @@ void DisplayFeed::put(uint16_t value) {
 void DisplayFeed::finishPiece() {
   receiving_ = false;
   portENTER_CRITICAL(&lock_);
-  if (garbageCount_ + 2 > kGarbage) {
+  if (garbageCount_ + 4 > kGarbage) {
     portEXIT_CRITICAL(&lock_);
     dropIncoming();  // the loop has not caught up: what was there stays
+    return;
+  }
+  if (keepOnly_) {
+    if (storeKept(incomingKey_, incoming_) < 0) {
+      discard(incoming_.colours);  // no place in the table: not kept
+      discard(incoming_.alpha);
+    }
+    portEXIT_CRITICAL(&lock_);
+    incoming_.colours = nullptr;
+    incoming_.alpha = nullptr;
     return;
   }
   Piece& slot = pieces_[incomingId_];
@@ -261,10 +321,17 @@ void DisplayFeed::finishPiece() {
     incoming_.centreX = slot.centreX;
     incoming_.centreY = slot.centreY;
     markDirty(slot.x, slot.y, slot.w, slot.h);
-    discard(slot.colours);
-    discard(slot.alpha);
+    release(slot);
   }
   incoming_.used = true;
+  incoming_.kept = -1;
+  if (keepIt_) {
+    const int16_t index = storeKept(incomingKey_, incoming_);
+    if (index >= 0) {
+      incoming_.kept = index;  // the table has the memory, the piece shows it
+      ++kept_[index].users;
+    }
+  }
   slot = incoming_;
   markDirty(slot.x, slot.y, slot.w, slot.h);
   portEXIT_CRITICAL(&lock_);
@@ -274,6 +341,8 @@ void DisplayFeed::finishPiece() {
 
 void DisplayFeed::dropIncoming() {
   receiving_ = false;
+  keepOnly_ = false;
+  keepIt_ = false;
   free(incoming_.colours);  // never in the table: the USB task's own
   free(incoming_.alpha);
   incoming_.colours = nullptr;
@@ -312,8 +381,7 @@ void DisplayFeed::remove(uint8_t id) {
   Piece& piece = pieces_[id];
   if (piece.used && garbageCount_ + 2 <= kGarbage) {
     markDirty(piece.x, piece.y, piece.w, piece.h);
-    discard(piece.colours);
-    discard(piece.alpha);
+    release(piece);
     piece = Piece();
   }
   portEXIT_CRITICAL(&lock_);
@@ -323,13 +391,141 @@ void DisplayFeed::clear() {
   portENTER_CRITICAL(&lock_);
   for (Piece& piece : pieces_) {
     if (piece.used && garbageCount_ + 2 <= kGarbage) {
-      discard(piece.colours);
-      discard(piece.alpha);
+      release(piece);
       piece = Piece();
+    }
+  }
+  // The kept pictures go too: the PC starts over with what the device has.
+  for (Kept& kept : kept_) {
+    if (kept.used && kept.users == 0 && garbageCount_ + 2 <= kGarbage) {
+      discard(kept.colours);
+      discard(kept.alpha);
+      kept = Kept();
+    } else if (kept.used) {
+      kept.forgotten = true;
     }
   }
   markDirty(0, 0, width_, height_);
   portEXIT_CRITICAL(&lock_);
+}
+
+// --- kept pictures (USB task) --------------------------------------------------
+
+void DisplayFeed::use(const uint8_t* payload, uint16_t length) {
+  if (length < 14 || payload[0] != 0 || payload[1] >= kMaxPieces) {
+    return;
+  }
+  portENTER_CRITICAL(&lock_);
+  if (garbageCount_ + 4 > kGarbage) {
+    portEXIT_CRITICAL(&lock_);
+    return;
+  }
+  Piece& slot = pieces_[payload[1]];
+  const int16_t index = findKept(payload + 2);
+  Piece shown;
+  if (slot.used) {
+    markDirty(slot.x, slot.y, slot.w, slot.h);
+    // As a piece sent again: it keeps its opacity and share.
+    shown.opacity = slot.opacity;
+    shown.reveal = slot.reveal;
+    shown.amount = slot.amount;
+    shown.start = slot.start;
+    shown.sweep = slot.sweep;
+    shown.centreX = slot.centreX;
+    shown.centreY = slot.centreY;
+    release(slot);
+  }
+  if (index < 0) {
+    slot = Piece();  // not kept here: nothing rather than what stood there
+    portEXIT_CRITICAL(&lock_);
+    return;
+  }
+  Kept& kept = kept_[index];
+  shown.used = true;
+  shown.x = les16(payload + 10);
+  shown.y = les16(payload + 12);
+  shown.w = kept.w;
+  shown.h = kept.h;
+  shown.colours = kept.colours;
+  shown.alpha = kept.alpha;
+  shown.kept = index;
+  ++kept.users;
+  slot = shown;
+  markDirty(slot.x, slot.y, slot.w, slot.h);
+  portEXIT_CRITICAL(&lock_);
+}
+
+void DisplayFeed::forget(const uint8_t* payload, uint16_t length) {
+  if (length < 9 || payload[0] != 0) {
+    return;
+  }
+  portENTER_CRITICAL(&lock_);
+  const int16_t index = findKept(payload + 1);
+  if (index >= 0 && garbageCount_ + 2 <= kGarbage) {
+    forgetKept(index);
+  }
+  portEXIT_CRITICAL(&lock_);
+}
+
+void DisplayFeed::release(Piece& piece) {
+  if (piece.kept < 0) {
+    discard(piece.colours);
+    discard(piece.alpha);
+    return;
+  }
+  Kept& kept = kept_[piece.kept];
+  if (kept.users > 0) {
+    --kept.users;
+  }
+  if (kept.forgotten && kept.users == 0) {
+    discard(kept.colours);
+    discard(kept.alpha);
+    kept = Kept();
+  }
+}
+
+int16_t DisplayFeed::storeKept(const uint8_t* key, const Piece& picture) {
+  const int16_t before = findKept(key);
+  if (before >= 0) {
+    forgetKept(before);  // kept again: the new one counts
+  }
+  for (uint16_t i = 0; i < kMaxKept; ++i) {
+    Kept& kept = kept_[i];
+    if (kept.used) {
+      continue;
+    }
+    kept.used = true;
+    kept.forgotten = false;
+    memcpy(kept.key, key, sizeof(kept.key));
+    kept.w = picture.w;
+    kept.h = picture.h;
+    kept.colours = picture.colours;
+    kept.alpha = picture.alpha;
+    kept.users = 0;
+    return static_cast<int16_t>(i);
+  }
+  return -1;
+}
+
+int16_t DisplayFeed::findKept(const uint8_t* key) const {
+  for (uint16_t i = 0; i < kMaxKept; ++i) {
+    const Kept& kept = kept_[i];
+    if (kept.used && !kept.forgotten && memcmp(kept.key, key, sizeof(kept.key)) == 0) {
+      return static_cast<int16_t>(i);
+    }
+  }
+  return -1;
+}
+
+void DisplayFeed::forgetKept(int16_t index) {
+  Kept& kept = kept_[index];
+  if (kept.users > 0) {
+    kept.forgotten = true;  // shown still: it goes with the last piece showing it
+    return;
+  }
+  discard(kept.colours);
+  discard(kept.alpha);
+  kept = Kept();
 }
 
 void DisplayFeed::markDirty(int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -377,7 +573,7 @@ void DisplayFeed::show() {
 
 bool DisplayFeed::update() {
   static Piece snapshot[kMaxPieces];
-  void* freeing[kGarbage];
+  static void* freeing[kGarbage];
 
   portENTER_CRITICAL(&lock_);
   const bool pending = showPending_;
