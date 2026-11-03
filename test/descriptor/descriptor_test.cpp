@@ -35,6 +35,36 @@ const uint8_t kKeypad[] = {
     0xC0,
 };
 
+// One key, then an LED of each kind and the report of what the LEDs draw:
+// a lamp on and off, a dimmable one, an RGB one - each an output report of
+// its own - and input report 0x12 after the display data.
+const uint8_t kLamps[] = {
+    0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x01,
+    // the key
+    0x06, 0x00, 0xFF, 0x09, 0x02, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x01, 0x15, 0x00,
+    0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, 0x75, 0x07, 0x95, 0x01, 0x81, 0x03, 0xC0,
+    // lamp, on and off: report 2, Generic Indicator, one bit
+    0x85, 0x02, 0x06, 0x00, 0xFF, 0x09, 0x06, 0xA1, 0x00, 0x05, 0x08, 0x09, 0x4B, 0x15, 0x00,
+    0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x91, 0x02, 0x75, 0x07, 0x95, 0x01, 0x91, 0x03, 0xC0,
+    // dimmable lamp: report 3, 0..255
+    0x85, 0x03, 0x06, 0x00, 0xFF, 0x09, 0x06, 0xA1, 0x00, 0x05, 0x08, 0x09, 0x4B, 0x15, 0x00,
+    0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x01, 0x91, 0x02, 0xC0,
+    // RGB lamp: report 4, red, green, blue in a Logical collection RGB LED
+    0x85, 0x04, 0x06, 0x00, 0xFF, 0x09, 0x06, 0xA1, 0x00, 0x05, 0x08, 0x09, 0x52, 0xA1, 0x02,
+    0x09, 0x53, 0x09, 0x55, 0x09, 0x54, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95, 0x03,
+    0x91, 0x02, 0xC0, 0xC0,
+    // capabilities
+    0x85, 0x10, 0x06, 0x00, 0xFF, 0x09, 0x10, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08, 0x95,
+    0x3F, 0xB1, 0x02,
+    // fast buttons
+    0x85, 0x11, 0x09, 0x11, 0x75, 0x08, 0x95, 0x01, 0xB1, 0x02,
+    // display and LED data
+    0x85, 0x20, 0x09, 0x20, 0x75, 0x08, 0x95, 0x3F, 0x91, 0x02,
+    // what the LEDs draw: 10 bytes, as anydeck's virtual device declares it
+    0x85, 0x12, 0x09, 0x12, 0x75, 0x08, 0x95, 0x0A, 0x81, 0x02,
+    0xC0,
+};
+
 int failures = 0;
 
 void expect(bool ok, const char* what) {
@@ -65,6 +95,27 @@ int main() {
   expect(keypad.encoderOffset(0) == 1, "keypad: the click is the second byte");
   expect(keypad.buttons() == 7 && keypad.fastButtonBytes() == 1, "keypad: 7 buttons, one byte of fast buttons");
 
+  // LEDs: lamps as output reports, report 0x12 for the groups and matrices.
+  Layout lamps;
+  lamps.keys = 1;
+  lamps.lamps = 3;
+  lamps.lampKind[0] = anydeck::detail::LampKind::kOnOff;
+  lamps.lampKind[1] = anydeck::detail::LampKind::kDimmable;
+  lamps.lampKind[2] = anydeck::detail::LampKind::kRgb;
+  lamps.display = true;  // LED groups take report 0x20
+  lamps.ledPower = true;
+  const uint16_t lampsLength = anydeck::detail::buildDescriptor(lamps, out);
+  expect(lampsLength == sizeof(kLamps) && memcmp(out, kLamps, lampsLength) == 0,
+         "LEDs: three lamps, RGB LED collection, input report 0x12");
+  if (lampsLength != sizeof(kLamps) || memcmp(out, kLamps, lampsLength) != 0) {
+    for (uint16_t i = 0; i < lampsLength; ++i) {
+      printf("%02X%s", out[i], i < sizeof(kLamps) && out[i] == kLamps[i] ? " " : "*");
+    }
+    printf("\n");
+  }
+  expect(lamps.lampBytes(0) == 1 && lamps.lampBytes(1) == 1 && lamps.lampBytes(2) == 3,
+         "LEDs: a byte per lamp, three for RGB");
+
   // The largest device the limits allow still fits its buffers and one report.
   Layout largest;
   largest.keys = anydeck::kMaxKeys;
@@ -74,6 +125,9 @@ int main() {
   largest.analogs = anydeck::kMaxAnalogs;
   for (uint8_t& usage : largest.analogUsage) usage = anydeck::detail::kUsageDial;
   largest.display = true;
+  largest.lamps = anydeck::kMaxLamps;
+  for (auto& kind : largest.lampKind) kind = anydeck::detail::LampKind::kRgb;
+  largest.ledPower = true;
   const uint16_t largestLength = anydeck::detail::buildDescriptor(largest, out);
   expect(largestLength <= anydeck::kMaxDescriptor, "largest: descriptor fits its buffer");
   expect(largest.inputLength() <= 63, "largest: report 0x01 fits 63 bytes");
