@@ -5,7 +5,8 @@
 device.
 **Next step:** Jonathan flashes the keypad and checks it as before (see "Test
 on the device" below). On GitHub since 7c29ce1. The round after it - sleep
-and the boot screen - is docs/tasks/sleep-and-boot-screen.md.
+and the boot screen - is docs/tasks/sleep-and-boot-screen.md. LEDs (anydeck's
+task 15, stage 5) are docs/tasks/leds.md, on branch `feat/leds`.
 
 ## The task
 
@@ -67,6 +68,34 @@ PlatformIO, not flashed: Jonathan tests on the device.
 6. anydeck draws on the display, dims it, and hands it back.
 7. Serial monitor: "anydeck ready: 6 keys, 1 encoders, ..." and the report
    every 10 s.
+
+## Declaring LEDs
+
+Since `feat/leds` a device takes LEDs as parts, like keys: declared as
+globals with their pins, handed to the device's constructor. The README's
+"LEDs" section has every option; in short:
+
+```cpp
+anydeck::Ws2812 ring({.pin = 4, .count = 12, .shape = anydeck::LedShape::kRing});
+anydeck::Ws2812 strip({.pin = 5, .count = 30});               // GRB; .white = true for RGBW
+anydeck::BoardLed board;                                      // the board's own WS2812
+anydeck::Max7219Matrix matrix({.dataPin = 11, .clockPin = 12, .csPin = 10, .modules = 4});
+anydeck::Ws2812Matrix panel({.pin = 6, .width = 16, .height = 16});
+anydeck::Lamp lamp(13, anydeck::Lamp::kDimmable);
+anydeck::RgbLamp mood(15, 16, 17);
+anydeck::PowerSource power({.kind = anydeck::PowerKind::kSupply, .milliamps = 4000});
+
+Anydeck device(identity, key1, ring, strip, matrix, lamp, mood, power);
+```
+
+- Groups (`0x05` entries), matrices (display entries after the device's own
+  display) and lamps (output reports 0x02 on) are numbered in the order
+  given, each kind on its own.
+- What the LEDs may draw comes from the `PowerSource` - USB 500 mA without
+  one, less 100 mA for the board - and the library dims them evenly when
+  they would draw more, and says so in input report 0x12.
+- `test/leds` checks the entries, the pages, the packets, the painting and
+  the dimming on the Mac; the command is at the top of the file.
 
 ## Follow-ups
 

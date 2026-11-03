@@ -7,6 +7,7 @@ and tested on a device; what the library does is in the README.
 |---|---|---|
 | Sleep and boot screen | [sleep-and-boot-screen.md](sleep-and-boot-screen.md) | built, waiting for the device test |
 | Several displays on one device | [multiple-displays.md](multiple-displays.md) | later: after anydeck's display branch is merged |
+| LEDs: rings, strips, matrices, lamps, power | [leds.md](leds.md) | built on `feat/leds`, waiting for hardware |
 
 The first round, extracting the library from the keypad, is in
 [../handover.md](../handover.md).
