@@ -2,6 +2,8 @@
 
 #include <Wire.h>
 
+#include "PowerBudget.h"
+
 namespace anydeck {
 
 namespace {
@@ -15,6 +17,20 @@ constexpr uint8_t kInaShuntVoltage = 0x01;
 constexpr uint8_t kInaBusVoltage = 0x02;
 
 }  // namespace
+
+uint16_t PowerSource::chipMilliamps() {
+#if CONFIG_IDF_TARGET_ESP32S3
+  return 80;  // both cores at 240 MHz, no radio: about 50 to 60 mA, and USB
+#elif CONFIG_IDF_TARGET_ESP32S2
+  return 60;  // one core at 240 MHz, no radio: about 30 to 40 mA, and USB
+#else
+  return 100;
+#endif
+}
+
+uint16_t PowerSource::ledMilliamps(uint32_t displayMilliamps) const {
+  return detail::ledShare(milliamps(), boardMilliamps() + config_.otherMilliamps + displayMilliamps);
+}
 
 void PowerSource::begin() {
   if (config_.voltagePin >= 0) {

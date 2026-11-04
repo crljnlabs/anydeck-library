@@ -288,17 +288,20 @@ uint16_t word(const uint8_t* at) { return static_cast<uint16_t>(at[0] | (at[1] <
 
 void power() {
   PowerBudget budget;
-  budget.begin(400);  // USB's 500 mA less 100 for the board
+  budget.begin(400);  // USB's 500 mA less 100 for the rest
   uint8_t report[10];
+  uint32_t now = 0;
+  // Each estimate long after the last: the highest of before no longer counts.
+  auto later = [&]() { return now += 3 * kPeakMs; };
 
-  budget.setEstimate(300);
+  budget.setEstimate(300, later());
   budget.write(report);
   expect(report[0] == 255 && report[1] == 0 && word(report + 2) == 300 && word(report + 4) == 400 &&
              word(report + 6) == 400 && word(report + 8) == 0,
          "power: 300 mA under 400: not dimmed, nothing to say");
 
   // A white ring of 12: 720 mA, dimmed to what 400 allows.
-  budget.setEstimate(720);
+  budget.setEstimate(720, later());
   budget.write(report);
   expect(report[0] == 141 && report[1] == kReasonEstimated && word(report + 2) == 720,
          "power: 720 mA under 400 dims to 141 of 255, estimated");
@@ -312,17 +315,33 @@ void power() {
   budget.write(report);
   expect(report[0] == 255 && report[1] == 0 && word(report + 4) == 1000 && word(report + 6) == 400,
          "power: anydeck raises the limit to 1000: not dimmed, its own still 400");
+  budget.setOwn(350);
+  expect(budget.limit() == 1000 && budget.own() == 350, "power: a display brighter: the own share sinks, anydeck's limit stays");
   budget.setLimit(0);
-  budget.setEstimate(5000);
+  budget.setEstimate(5000, later());
   budget.write(report);
   expect(report[0] == 255 && word(report + 4) == 0, "power: limit 0 is none");
   budget.setLimit(kOwnLimit);
   budget.write(report);
-  expect(word(report + 4) == 400 && report[0] == PowerBudget::levelFor(5000, 400), "power: 0xFFFF is the device's own again");
+  expect(word(report + 4) == 350 && report[0] == PowerBudget::levelFor(5000, 350), "power: 0xFFFF is the device's own again");
+  budget.setOwn(400);
+  expect(budget.limit() == 400, "power: the own limit follows the own share");
+
+  // An effect breathing from 100 to 600 mA: dimmed by its brightest, evenly.
+  budget.setEstimate(100, later());
+  budget.setEstimate(600, now += 200);
+  const uint8_t top = budget.level();
+  budget.setEstimate(100, now += 300);
+  expect(top == PowerBudget::levelFor(600, 400) && budget.level() == top && budget.needed() == 600,
+         "power: an effect's low moment keeps the dimming of its brightest");
+  budget.setEstimate(100, now += kPeakMs);
+  expect(budget.level() == top, "power: a period later the brightest still counts");
+  budget.setEstimate(100, now += kPeakMs);
+  expect(budget.level() == 255 && budget.needed() == 100, "power: two periods without it: forgotten");
 
   // The voltage sinks below 4.5 V: down an eighth each measurement, from
   // where it is, until it recovers.
-  budget.setEstimate(200);
+  budget.setEstimate(200, later());
   budget.measure(-1, 4300, 4500);
   budget.write(report);
   expect(report[0] == 224 && report[1] == kReasonVoltage && word(report + 8) == 4300,
@@ -346,6 +365,18 @@ void power() {
   expect(PowerBudget::levelFor(800, 400) == 127 && PowerBudget::levelFor(400, 400) == 255 &&
              PowerBudget::levelFor(9999, 0) == 255,
          "power: levelFor - half, exactly the limit, no limit");
+
+  // What the rest of the device takes.
+  expect(displayMilliampsAtFull(240 * 280) == 44 && displayMilliampsAtFull(128 * 64) == 15 &&
+             displayMilliampsAtFull(480 * 320) == 87,
+         "power: a display's estimate grows with its pixels");
+  expect(displayMilliamps(44, 255, true) == 44 && displayMilliamps(44, 128, true) == 23 &&
+             displayMilliamps(44, 128, false) == 44 && displayMilliamps(44, 0, true) == 0,
+         "power: a display at its brightness; one that cannot dim draws all; off draws none");
+  expect(max7219Milliamps(64, 15) == 310 && max7219Milliamps(64, 0) == 10 && max7219Milliamps(0, 15) == 0,
+         "power: a MAX7219 module all lit, at full and at the lowest step");
+  expect(ledShare(500, 80 + 44) == 376 && ledShare(500, 3 * 44 + 80) == 288 && ledShare(100, 200) == 0,
+         "power: USB less the board and one display, less three, and nothing left");
 }
 
 // --- where pixels sit --------------------------------------------------------------

@@ -74,7 +74,7 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 | `anydeck::BoardLed()` | the dev board's own RGB LED, a WS2812 on the board's pin | **untested** |
 | `anydeck::Max7219Matrix(config)` | MAX7219 8 x 8 modules in a chain, one bit a dot | **untested** |
 | `anydeck::Ws2812Matrix(config)` | WS2812 matrix, any colour on every dot | **untested** |
-| `anydeck::Hub75Matrix(config)` | HUB75 panel, with ESP32-HUB75-MatrixPanel-DMA in the build | **untested, not built** |
+| `anydeck::Hub75Matrix(config)` | HUB75 panel, with ESP32-HUB75-MatrixPanel-DMA in the build | **untested**, builds against 3.1.0 |
 | `anydeck::Lamp(pin, options)` | an LED on a GPIO, on and off or dimmable | **untested** |
 | `anydeck::RgbLamp(r, g, b, options)` | an RGB LED on three PWM pins | **untested** |
 | `anydeck::PowerSource(config)` | where the power comes from, and what is measured | **untested** |
@@ -255,9 +255,10 @@ comes out mirrored or upside down wants another `.module` or `.rotation`.
 The MAX7219 is driven over three plain GPIOs, so it takes no SPI bus from the
 display.
 
-A HUB75 panel needs ESP32-HUB75-MatrixPanel-DMA in `lib_deps`; without it
-`Hub75Matrix` does not exist and everything else builds as before
-(`Hub75Matrix.h`). Another panel is a class deriving from
+A HUB75 panel needs ESP32-HUB75-MatrixPanel-DMA in `lib_deps` and
+`-D NO_GFX=1` in `build_flags` (anydeck draws the pictures itself; without the
+flag that library wants Adafruit GFX as well). Without it `Hub75Matrix` does
+not exist and everything else builds as before (`Hub75Matrix.h`). Another panel is a class deriving from
 `anydeck::LedMatrix` with `beginPanel()` and `drawPanel()`.
 
 ### Lamps
@@ -278,17 +279,33 @@ report of its own, ids 0x02 on.
 
 A WS2812 draws up to 60 mA at full white; a white ring of 12 is 0.7 A, more
 than a USB port gives. So the library estimates what the LEDs draw from the
-colours they show (20 mA per colour at full, as FastLED does), and when that
-is more than allowed, it dims **all** LEDs evenly, as little as needed - the
-groups and the WS2812 matrices; a MAX7219 and a HUB75 limit their own
-current. It tells anydeck in input report 0x12: how bright the LEDs really
-are, why, what they would need, the limit.
+colours they show (20 mA per colour at full, as FastLED does; about 5 mA a lit
+MAX7219 dot), and when that is more than allowed, it dims **all** LEDs
+evenly, as little as needed - the groups, the WS2812 and the MAX7219
+matrices. A HUB75 panel always has a supply of its own and does not count.
+The highest estimate of the last one to two seconds counts: an effect is
+dimmed by its brightest moment, evenly all through. It tells anydeck in input
+report 0x12: how bright the LEDs really are, why, what they would need, the
+limit - at once when the dimming begins or ends, otherwise at most every
+500 ms.
+
+The LEDs get what the source gives less what the rest of the device takes,
+each estimated unless you declare it:
+
+| What | Estimated as | Declare it with |
+|---|---|---|
+| the board: processor, USB, regulator | by the chip: ESP32-S3 80 mA, ESP32-S2 60 mA, any other 100 mA | `PowerConfig::boardMilliamps` |
+| a display | at full brightness 10 mA plus 1 mA for every 2000 pixels (240 x 280: 44 mA), times its brightness of the moment | `DisplayConfig::milliamps` (at full) |
+| anything else on the supply: sensors, a buzzer, a fan | nothing | `PowerConfig::otherMilliamps` |
+
+So the LEDs get more while a display is dimmed or asleep.
 
 ```cpp
 anydeck::PowerSource power({
     .kind = anydeck::PowerKind::kSupply,
     .milliamps = 4000,         // what the source gives; 0: USB's 500
-    .boardMilliamps = 100,     // what the board takes itself; the LEDs get the rest
+    .boardMilliamps = 0,       // what the board takes itself; 0: by its chip
+    .otherMilliamps = 30,      // anything else on the supply
     .voltagePin = 1,           // a divider from the LEDs' 5 V to an ADC pin
     .dividerTopOhms = 10000,   // supply to pin
     .dividerBottomOhms = 10000,// pin to GND
@@ -297,8 +314,8 @@ anydeck::PowerSource power({
 });
 ```
 
-Without a `PowerSource` the device takes USB, 500 mA, of which the LEDs may
-draw 400. The limit starts as the source's every time: anydeck can raise it,
+Without a `PowerSource` the device takes USB, 500 mA: on an ESP32-S3 with a
+240 x 280 display at full brightness the LEDs may draw 500 - 80 - 44 = 376. The limit starts as the source's every time: anydeck can raise it,
 or lift it, for as long as the device runs (packet `0x12`), and the device
 remembers nothing. Measuring is optional and makes it safer: with a voltage
 divider the LEDs dim while the voltage sinks, before the processor browns
@@ -323,8 +340,9 @@ draw more than the limit. After a brownout the device says so in report
 
 ## Setting up a project
 
-The library runs on the **ESP32-S3** (and should on the S2: both have USB of
-their own) with the Arduino framework, **Arduino core 3.x**. On PlatformIO
+The library runs on the **ESP32-S3**, and builds for the **ESP32-S2** (not
+tried on one) - the two ESP32s with USB of their own; the C3 and C6 have only
+a serial port over USB, the plain ESP32 none - with the Arduino framework, **Arduino core 3.x**. On PlatformIO
 that means pioarduino's platform: PlatformIO's own stops at core 2.0.17,
 whose USB driver drops the device off the bus when reports go out while
 display packets come in.

@@ -9,9 +9,10 @@
 //   RGB LED  red 15, green 16, blue 17, each through 220 Ω, common cathode to GND
 //   key    GPIO 7 to GND
 //
-// Power: USB, 500 mA. Of it the LEDs may draw 400 mA - the board takes the
-// rest - and when the ring and the strip together would draw more, all of
-// them are dimmed evenly, as little as needed. anydeck can raise the limit.
+// Power: USB, 500 mA. Of it the LEDs may draw 420 mA - the ESP32-S3 board
+// takes about 80 - and when the ring, the strip and the matrix together would
+// draw more, all of them are dimmed evenly, as little as needed. anydeck can
+// raise the limit.
 
 #include <Anydeck.h>
 

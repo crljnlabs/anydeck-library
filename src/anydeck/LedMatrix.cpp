@@ -1,5 +1,7 @@
 #include "LedMatrix.h"
 
+#include "PowerBudget.h"
+
 #include <esp_heap_caps.h>
 
 namespace anydeck {
@@ -155,6 +157,11 @@ bool LedMatrix::light(uint8_t level) { return !ready_ || drawPanel(lit_, level);
 
 bool LedMatrix::lightDark() { return !ready_ || drawPanel(dark_, 255); }
 
+void LedMatrix::setBrightness(uint8_t brightness) {
+  setPanelBrightness(brightness);
+  milliamps_ = lit_ != nullptr ? milliampsFor(lit_) : 0;
+}
+
 int16_t LedMatrix::takeBrightness() {
   portENTER_CRITICAL(&lock_);
   const int16_t brightness = brightnessPending_;
@@ -206,7 +213,10 @@ void Max7219Matrix::send(uint8_t reg, const uint8_t* values) {
 }
 
 bool Max7219Matrix::drawPanel(const uint8_t* frame, uint8_t level) {
-  (void)level;  // the MAX7219 keeps its dots' current; not part of the LEDs' power
+  if (level != level_) {
+    level_ = level;
+    sendIntensity(level);
+  }
   const uint16_t across = static_cast<uint16_t>(8 * config_.modules);
   memset(digits_, 0, sizeof(digits_));
   for (uint16_t y = 0; y < height(); ++y) {
@@ -230,12 +240,38 @@ bool Max7219Matrix::drawPanel(const uint8_t* frame, uint8_t level) {
 }
 
 void Max7219Matrix::setPanelBrightness(uint8_t brightness) {
-  if (brightness == 0) {
+  brightness_ = brightness;
+  sendIntensity(level_);
+}
+
+void Max7219Matrix::sendIntensity(uint8_t level) {
+  // 16 steps; the power's dimming takes them down with the rest, but never
+  // to dark - step 0 still glows.
+  const int16_t intensity =
+      brightness_ == 0 ? 0x100 : static_cast<int16_t>(((brightness_ >> 4) * static_cast<uint16_t>(level)) / 255);
+  if (intensity == intensity_) {
+    return;
+  }
+  intensity_ = intensity;
+  if (intensity == 0x100) {
     sendAll(kRegShutdown, 0);
     return;
   }
-  sendAll(kRegIntensity, static_cast<uint8_t>(brightness >> 4));  // 16 steps
+  sendAll(kRegIntensity, static_cast<uint8_t>(intensity));
   sendAll(kRegShutdown, 1);
+}
+
+uint32_t Max7219Matrix::milliampsFor(const uint8_t* frame) const {
+  if (frame == nullptr || brightness_ == 0) {
+    return 0;
+  }
+  uint32_t lit = 0;
+  for (uint16_t y = 0; y < height(); ++y) {
+    for (uint16_t x = 0; x < width(); ++x) {
+      lit += detail::PaintedPicture::lit(frame, width(), x, y) ? 1 : 0;
+    }
+  }
+  return detail::max7219Milliamps(lit, static_cast<uint8_t>(brightness_ >> 4));
 }
 
 // --- WS2812 matrix ---------------------------------------------------------------------

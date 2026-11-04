@@ -27,12 +27,62 @@ void put16(uint8_t* at, uint32_t value) {
 
 }  // namespace
 
+uint16_t displayMilliampsAtFull(uint32_t pixels) {
+  const uint32_t milliamps = 10 + (pixels + 1999) / 2000;
+  return static_cast<uint16_t>(milliamps > 0xFFFF ? 0xFFFF : milliamps);
+}
+
+uint16_t displayMilliamps(uint16_t full, uint8_t brightness, bool dimmable) {
+  if (brightness == 0) {
+    return 0;
+  }
+  if (!dimmable) {
+    return full;
+  }
+  return static_cast<uint16_t>((static_cast<uint32_t>(full) * brightness + 254) / 255);
+}
+
+uint32_t max7219Milliamps(uint32_t lit, uint8_t intensity) {
+  const uint32_t share = 2u * (intensity > 15 ? 15 : intensity) + 1;
+  return (lit * 40u * share + 255) / 256;  // 40 mA, an eighth, share / 32
+}
+
+uint16_t ledShare(uint16_t source, uint32_t rest) {
+  return source > rest ? static_cast<uint16_t>(source - rest) : 0;
+}
+
 void PowerBudget::begin(uint16_t ownMilliamps) {
   own_ = ownMilliamps;
   limit_ = ownMilliamps;
+  ownLimit_ = true;
 }
 
-void PowerBudget::setLimit(uint16_t milliamps) { limit_ = milliamps == kOwnLimit ? own_ : milliamps; }
+void PowerBudget::setOwn(uint16_t ownMilliamps) {
+  own_ = ownMilliamps;
+  if (ownLimit_) {
+    limit_ = ownMilliamps;
+  }
+}
+
+void PowerBudget::setLimit(uint16_t milliamps) {
+  ownLimit_ = milliamps == kOwnLimit;
+  limit_ = ownLimit_ ? own_ : milliamps;
+}
+
+void PowerBudget::setEstimate(uint32_t milliamps, uint32_t nowMs) {
+  if (!periodBegun_ || nowMs - periodMs_ >= 2 * kPeakMs) {
+    lastPeak_ = 0;  // nothing from long ago
+    peak_ = 0;
+    periodMs_ = nowMs;
+    periodBegun_ = true;
+  } else if (nowMs - periodMs_ >= kPeakMs) {
+    lastPeak_ = peak_;
+    peak_ = 0;
+    periodMs_ = nowMs;
+  }
+  peak_ = milliamps > peak_ ? milliamps : peak_;
+  estimate_ = peak_ > lastPeak_ ? peak_ : lastPeak_;
+}
 
 void PowerBudget::measure(int32_t milliamps, uint16_t millivolts, uint16_t lowMillivolts) {
   // Over a limit, the level goes down from where it is now - from the

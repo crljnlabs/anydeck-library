@@ -1,5 +1,7 @@
 #include "Display.h"
 
+#include "PowerBudget.h"
+
 namespace anydeck {
 
 namespace {
@@ -49,6 +51,13 @@ void Display::begin() {
   begun_ = true;
   panelAwake_ = true;
   panelWokeMs_ = millis();
+}
+
+uint16_t Display::milliamps() const {
+  const uint16_t full = config_.milliamps > 0
+                            ? config_.milliamps
+                            : detail::displayMilliampsAtFull(static_cast<uint32_t>(TFT_WIDTH) * TFT_HEIGHT);
+  return detail::displayMilliamps(full, brightness_, dimmable());
 }
 
 void Display::setBrightness(uint8_t brightness) {

@@ -7,9 +7,11 @@ namespace {
 
 // How often the voltage and the current are looked at.
 constexpr uint32_t kMeasureMs = 100;
-// What the LEDs need, alone, is told at most this often: an effect changes it
-// with every picture.
-constexpr uint32_t kNeededEveryMs = 250;
+// How far the LEDs are dimmed and what they need are told at most this often
+// while the dimming only deepens or eases: both follow the estimate's
+// highest, which stays put while an effect runs, but climbs with an effect
+// fading in.
+constexpr uint32_t kSettledEveryMs = 500;
 
 uint16_t le16(const uint8_t* at) { return static_cast<uint16_t>(at[0] | (at[1] << 8)); }
 
@@ -66,7 +68,7 @@ void LedHub::describeGroups(CapabilityList& list) const {
 
 // --- setup() ----------------------------------------------------------------------------
 
-void LedHub::begin(bool brownout) {
+void LedHub::begin(bool brownout, uint32_t displayMilliamps) {
   for (uint8_t i = 0; i < lampCount_; ++i) {
     lamps_[i]->begin();
   }
@@ -84,7 +86,7 @@ void LedHub::begin(bool brownout) {
   }
   if (lights()) {
     source_->begin();
-    budget_.begin(source_->ledMilliamps());
+    budget_.begin(source_->ledMilliamps(displayMilliamps));
     budget_.setBrownout(brownout);
     measure();
   }
@@ -189,13 +191,16 @@ void LedHub::snapshot() {
   portEXIT_CRITICAL(&lock_);
 }
 
-void LedHub::update(bool suspended) {
+void LedHub::update(bool suspended, uint32_t displayMilliamps) {
   if (!begun_) {
     return;
   }
   const int32_t limit = pendingLimit_.exchange(-1);
   if (limit >= 0) {
     budget_.setLimit(static_cast<uint16_t>(limit));
+  }
+  if (lights()) {
+    budget_.setOwn(source_->ledMilliamps(displayMilliamps));
   }
 
   // The computer sleeps: USB allows next to no current now. Everything dark
@@ -243,12 +248,12 @@ void LedHub::update(bool suspended) {
   for (uint8_t i = 0; i < matrixCount_; ++i) {
     const int16_t brightness = matrices_[i]->takeBrightness();
     if (brightness >= 0 && matrixReady_[i]) {
-      matrices_[i]->setPanelBrightness(static_cast<uint8_t>(brightness));
+      matrices_[i]->setBrightness(static_cast<uint8_t>(brightness));
     }
     matrixPending_[i] = matrices_[i]->take() || matrixPending_[i];
     estimate += matrices_[i]->milliamps();
   }
-  budget_.setEstimate(estimate);
+  budget_.setEstimate(estimate, millis());
   if (source_->measuresVoltage() || source_->measuresCurrent()) {
     const uint32_t now = millis();
     if (now - lastMeasureMs_ >= kMeasureMs) {
@@ -287,9 +292,13 @@ bool LedHub::powerReportDue(uint8_t* out) {
     return false;
   }
   budget_.write(out);
-  const bool firm = !everTold_ || out[0] != told_[0] || out[1] != told_[1] || memcmp(out + 4, told_ + 4, 4) != 0;
-  const bool needed = memcmp(out + 2, told_ + 2, 2) != 0 && millis() - lastToldMs_ >= kNeededEveryMs;
-  return firm || needed;
+  // At once: the dimming begins or ends, its reason, the limit or the own
+  // share changes. The rest - how deep, what is needed - when it settles.
+  const bool dimmedNow = out[0] < 255;
+  const bool dimmedTold = told_[0] < 255;
+  const bool firm = !everTold_ || dimmedNow != dimmedTold || out[1] != told_[1] || memcmp(out + 4, told_ + 4, 4) != 0;
+  const bool settled = memcmp(out, told_, 4) != 0 && millis() - lastToldMs_ >= kSettledEveryMs;
+  return firm || settled;
 }
 
 void LedHub::powerReportSent(const uint8_t* sent) {
