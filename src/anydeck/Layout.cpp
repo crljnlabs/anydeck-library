@@ -40,6 +40,8 @@ class Writer {
     bytes(0x95, count);
   }
   void input(uint8_t flags) { bytes(0x81, flags); }
+  void output(uint8_t flags) { bytes(0x91, flags); }
+  void ledPage() { bytes(0x05, 0x08); }  // Usage Page (LED)
 
   // Constant bits that fill the byte up.
   void padTo8(uint8_t usedBits) {
@@ -100,6 +102,14 @@ constexpr uint8_t kGroupKeys = 0x02;
 constexpr uint8_t kGroupEncoder = 0x03;
 constexpr uint8_t kGroupToggles = 0x04;
 constexpr uint8_t kGroupAnalog = 0x05;
+constexpr uint8_t kGroupLamp = 0x06;
+
+// LED page usages (HID Usage Tables, LED page 0x08).
+constexpr uint8_t kUsageGenericIndicator = 0x4B;
+constexpr uint8_t kUsageRgbLed = 0x52;
+constexpr uint8_t kUsageRedChannel = 0x53;
+constexpr uint8_t kUsageBlueChannel = 0x54;
+constexpr uint8_t kUsageGreenChannel = 0x55;
 
 }  // namespace
 
@@ -190,6 +200,48 @@ uint16_t buildDescriptor(const Layout& layout, uint8_t* out) {
     w.end();
   }
 
+  // --- lamps: an output report each, written by the PC ----------------------
+  // A lamp in a report of its own: writing it changes no other lamp. An RGB
+  // lamp is red, green and blue in a Logical collection named RGB LED, which
+  // is how anydeck knows the three channels for one lamp.
+  for (uint8_t i = 0; i < layout.lamps; ++i) {
+    w.reportId(static_cast<uint8_t>(kReportFirstLamp + i));
+    w.vendorPage();
+    w.usage(kGroupLamp);
+    w.physical();
+    w.ledPage();
+    switch (layout.lampKind[i]) {
+      case LampKind::kOnOff:
+        w.usage(kUsageGenericIndicator);
+        w.logical(0, 1);
+        w.size(1, 1);
+        w.output(Writer::kVariable);
+        w.size(7, 1);
+        w.output(Writer::kConstant);
+        break;
+      case LampKind::kDimmable:
+        w.usage(kUsageGenericIndicator);
+        w.bytes(0x15, 0x00);        // Logical Minimum (0)
+        w.bytes(0x26, 0xFF, 0x00);  // Logical Maximum (255)
+        w.size(8, 1);
+        w.output(Writer::kVariable);
+        break;
+      case LampKind::kRgb:
+        w.usage(kUsageRgbLed);
+        w.bytes(0xA1, 0x02);  // Collection (Logical)
+        w.usage(kUsageRedChannel);
+        w.usage(kUsageGreenChannel);
+        w.usage(kUsageBlueChannel);
+        w.bytes(0x15, 0x00);        // Logical Minimum (0)
+        w.bytes(0x26, 0xFF, 0x00);  // Logical Maximum (255)
+        w.size(8, 3);
+        w.output(Writer::kVariable);
+        w.end();
+        break;
+    }
+    w.end();
+  }
+
   // --- what the descriptor cannot express: the capability report ------------
   w.reportId(kReportCapabilities);
   w.vendorPage();
@@ -215,6 +267,16 @@ uint16_t buildDescriptor(const Layout& layout, uint8_t* out) {
     w.usage(kReportDisplay);
     w.size(8, 63);
     w.bytes(0x91, 0x02);  // Output (Data, Variable, Absolute)
+  }
+
+  // --- what the LEDs draw, device to PC (input report 0x12) -----------------
+  // Vendor page and the value range as set for the capability report: anydeck
+  // reads it as the device's, not as an element.
+  if (layout.ledPower) {
+    w.reportId(kReportPower);
+    w.usage(kReportPower);
+    w.size(8, kPowerReportBytes);
+    w.input(Writer::kVariable);
   }
 
   w.end();

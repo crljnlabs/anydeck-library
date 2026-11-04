@@ -26,24 +26,7 @@ namespace {
 const Identity* gIdentity = nullptr;
 
 // --- the capability report ---------------------------------------------------
-// A list of entries: one type byte, one length byte, then that many payload
-// bytes. A reader that does not know an entry type skips it by its length,
-// which is what lets this grow without breaking an older PC application.
-constexpr uint8_t kEntryEnd = 0x00;
-constexpr uint8_t kEntryDeviceInfo = 0x01;
-constexpr uint8_t kEntryDisplay = 0x02;
-
-constexpr uint8_t kProtocolVersion = 1;
-constexpr uint8_t kPixelFormatRgb565 = 1;
-
-// Bit 0: the backlight can be dimmed. Bit 5: puts pieces together (report
-// 0x20, DisplayFeed.h). Bit 6: reads colours packed as QOI565. Bit 7: keeps
-// pictures, as many KB as the two bytes after the flags say. Bits 1 to 4
-// once meant pixel rectangles.
-constexpr uint8_t kFlagDimmable = 1u << 0;
-constexpr uint8_t kFlagPieces = 1u << 5;
-constexpr uint8_t kFlagPacks = 1u << 6;
-constexpr uint8_t kFlagKeeps = 1u << 7;
+// Capabilities.h has the entries and the pages they are answered in.
 
 // The room for kept pictures: half the PSRAM, at most 1 MB - the frame and
 // the pieces shown live in the rest.
@@ -162,7 +145,40 @@ void Device::add(Display& display) {
   boot_ = &boot;
 }
 
+void Device::add(LedGroup& group) {
+  if (!leds_.add(group)) {
+    ++leftOut_;
+  }
+}
+
+void Device::add(LedMatrix& matrix) {
+  if (!leds_.add(matrix)) {
+    ++leftOut_;
+  }
+}
+
+void Device::add(detail::LampBase& lamp) {
+  if (!leds_.add(lamp)) {
+    ++leftOut_;
+  }
+}
+
+void Device::add(PowerSource& source) {
+  if (!leds_.add(source)) {
+    ++leftOut_;
+  }
+}
+
 void Device::finish() {
+  // LEDs: the matrices are displays after the device's own, the lamps output
+  // reports of their own, and groups or matrices say what they draw.
+  leds_.setFirstDisplay(display_ != nullptr ? 1 : 0);
+  layout_.lamps = leds_.lamps();
+  for (uint8_t i = 0; i < layout_.lamps; ++i) {
+    layout_.lampKind[i] = leds_.lampKind(i);
+  }
+  layout_.ledPower = leds_.lights();
+  layout_.display = display_ != nullptr || leds_.lights();
   descriptorLength_ = detail::buildDescriptor(layout_, descriptor_);
   statusScreen_ = StatusScreen(layout_.keys, layout_.encoders);
   gIdentity = &identity_;
@@ -204,6 +220,8 @@ void Device::begin() {
       Serial.println("no memory for the display feed: the PC cannot draw");
     }
   }
+  leds_.begin(startedBecause_ == ESP_RST_BROWNOUT);
+
   cpuMhzAwake_ = getCpuFrequencyMhz();
   lastActivityMs_ = millis();
 
@@ -237,6 +255,9 @@ void Device::begin() {
                 layout_.encoders, layout_.toggles, layout_.analogs);
   if (display_ != nullptr) {
     Serial.printf(", %dx%d display", display_->width(), display_->height());
+  }
+  if (leds_.groups() + leds_.matrices() + leds_.lamps() > 0) {
+    Serial.printf(", %u LED groups, %u LED matrices, %u lamps", leds_.groups(), leds_.matrices(), leds_.lamps());
   }
   Serial.println();
 }
@@ -309,8 +330,10 @@ void Device::loop() {
   }
 
   updatePower(activity, ownScreenShown);
+  leds_.update(power_ == Power::kSuspended);
 
   report();
+  reportPower();
   // Not while the computer sleeps: the serial port cannot drain then, and a
   // write would wait for it.
   if (serialReport_ && power_ != Power::kSuspended) {
@@ -555,70 +578,66 @@ uint16_t Device::_onGetFeature(uint8_t reportId, uint8_t* buffer, uint16_t lengt
   if (reportId == kReportCapabilities) {
     return capabilities(buffer, length);
   }
+  if (reportId == kReportPower) {
+    return leds_.powerReport(buffer, length);
+  }
   return 0;
 }
 
 uint16_t Device::capabilities(uint8_t* buffer, uint16_t length) const {
-  // Mandatory fields first, then the optional ones in a fixed order: the
-  // length byte says how far this device got, and a reader takes the
-  // documented default for everything past it. This sends all of them.
-  uint8_t display[15] = {};
-  uint8_t displayLength = 0;
+  // Device info, the displays - the device's own first, then the LED matrices
+  // - then the LED groups. Built anew for every request: it is small, and the
+  // PC reads it once.
+  static detail::CapabilityList list;
+  list.clear();
+  const uint8_t displays = static_cast<uint8_t>((display_ != nullptr ? 1 : 0) + leds_.matrices());
+  const uint8_t info[] = {detail::kProtocolVersion, displays};
+  list.add(detail::kEntryDeviceInfo, info, sizeof(info));
+
   if (display_ != nullptr) {
+    // Mandatory fields first, then the optional ones in a fixed order, up to
+    // the room for kept pictures: what this display has always said.
     const DisplayConfig& config = display_->config();
-    const uint16_t width = static_cast<uint16_t>(display_->width());
-    const uint16_t height = static_cast<uint16_t>(display_->height());
-    const uint8_t entry[] = {
-        static_cast<uint8_t>(width & 0xFF),
-        static_cast<uint8_t>(width >> 8),
-        static_cast<uint8_t>(height & 0xFF),
-        static_cast<uint8_t>(height >> 8),
-        kPixelFormatRgb565,
-        0,  // display index
-        config.rotation,
-        config.cornerRadius,
-        static_cast<uint8_t>(config.physicalWidthTenthMm & 0xFF),
-        static_cast<uint8_t>(config.physicalWidthTenthMm >> 8),
-        static_cast<uint8_t>(config.physicalHeightTenthMm & 0xFF),
-        static_cast<uint8_t>(config.physicalHeightTenthMm >> 8),
-        static_cast<uint8_t>(kFlagPieces | kFlagPacks | (keepKb() > 0 ? kFlagKeeps : 0) |
-                             (display_->dimmable() ? kFlagDimmable : 0)),
-        static_cast<uint8_t>(keepKb() & 0xFF),
-        static_cast<uint8_t>(keepKb() >> 8),
-    };
-    memcpy(display, entry, sizeof(entry));
-    displayLength = sizeof(entry);
+    detail::DisplayEntry entry;
+    entry.width = static_cast<uint16_t>(display_->width());
+    entry.height = static_cast<uint16_t>(display_->height());
+    entry.pixelFormat = detail::kPixelFormatRgb565;
+    entry.index = 0;
+    entry.rotation = config.rotation;
+    entry.cornerRadius = config.cornerRadius;
+    entry.physicalWidthTenthMm = config.physicalWidthTenthMm;
+    entry.physicalHeightTenthMm = config.physicalHeightTenthMm;
+    entry.flags = static_cast<uint8_t>(detail::kFlagPieces | detail::kFlagPacks |
+                                       (keepKb() > 0 ? detail::kFlagKeeps : 0) |
+                                       (display_->dimmable() ? detail::kFlagDimmable : 0));
+    entry.keepKb = keepKb();
+    entry.length = 15;
+    uint8_t payload[22];
+    list.add(detail::kEntryDisplay, payload, detail::writeDisplayEntry(entry, payload));
   }
-
-  const uint16_t needed = 2 + 2 + (displayLength > 0 ? 2 + displayLength : 0) + 2;
-  if (length < needed) {
-    return 0;
-  }
-
-  uint16_t at = 0;
-  buffer[at++] = kEntryDeviceInfo;
-  buffer[at++] = 2;
-  buffer[at++] = kProtocolVersion;
-  buffer[at++] = displayLength > 0 ? 1 : 0;  // display entries that follow
-
-  if (displayLength > 0) {
-    buffer[at++] = kEntryDisplay;
-    buffer[at++] = displayLength;
-    memcpy(buffer + at, display, displayLength);
-    at += displayLength;
-  }
-
-  buffer[at++] = kEntryEnd;
-  buffer[at++] = 0;
-  return at;
+  leds_.describeMatrices(list);
+  leds_.describeGroups(list);
+  return list.page(capabilityPage_, buffer, length);
 }
 
 void Device::_onSetFeature(uint8_t reportId, const uint8_t* buffer, uint16_t length) {
   // The core hands every SET_REPORT over the control pipe here, output
   // reports included - a host without the OUT endpoint would send the
   // display data this way.
-  if (reportId == kReportDisplay) {
+  if (reportId == kReportDisplay || (reportId >= kReportFirstLamp && reportId < kReportFirstLamp + layout_.lamps)) {
     _onOutput(reportId, buffer, length);
+    return;
+  }
+  if (reportId == kReportCapabilities) {
+    // Which page the next GET_REPORT answers with (Capabilities.h). One byte;
+    // should the host's id still be in front of it, the byte after it.
+    if (length >= 2 && buffer[0] == kReportCapabilities) {
+      ++buffer;
+      --length;
+    }
+    if (length >= 1 && buffer[0] < detail::kMaxPages) {
+      capabilityPage_ = buffer[0];
+    }
     return;
   }
   const uint8_t bytes = layout_.fastButtonBytes();
@@ -649,8 +668,67 @@ void Device::_onSetFeature(uint8_t reportId, const uint8_t* buffer, uint16_t len
 void Device::_onOutput(uint8_t reportId, const uint8_t* buffer, uint16_t length) {
   // Written over the interrupt OUT endpoint, which is what hidapi uses on
   // every system when the interface has one.
-  if (reportId == kReportDisplay && display_ != nullptr) {
-    feed_.receive(buffer, length);
+  if (reportId == kReportDisplay) {
+    receiveDisplayPacket(buffer, length);
+    return;
+  }
+  leds_.receiveLamp(reportId, buffer, length);
+}
+
+void Device::receiveDisplayPacket(const uint8_t* packet, uint16_t length) {
+  if (length == 0) {
+    return;
+  }
+  const bool screen = display_ != nullptr;
+  switch (packet[0]) {
+    case detail::kPacketShow:
+    case detail::kPacketOwnScreen:
+      // For every display and every LED at once.
+      if (screen) {
+        feed_.receive(packet, length);
+      }
+      leds_.receive(packet, length);
+      return;
+    case detail::kPacketLedColours:
+    case detail::kPacketLedFill:
+    case detail::kPacketPowerLimit:
+      leds_.receive(packet, length);
+      return;
+    case detail::kPacketData:
+      // Where the last piece, kept picture or painted rectangle went.
+      if (dataToLeds_) {
+        leds_.receive(packet, length);
+      } else if (screen) {
+        feed_.receive(packet, length);
+      }
+      return;
+    default:
+      break;
+  }
+  // The rest names a display: an LED matrix's goes to the LEDs, anything else
+  // to the display feed as before.
+  const bool matrix = length >= 2 && leds_.hasDisplay(packet[1]);
+  if (packet[0] == detail::kPacketPiece || packet[0] == detail::kPacketKeep || packet[0] == detail::kPacketPaint) {
+    dataToLeds_ = matrix;
+  }
+  if (matrix) {
+    leds_.receive(packet, length);
+  } else if (screen) {
+    feed_.receive(packet, length);
+  }
+}
+
+// --- report 0x12 (main loop) ---------------------------------------------------
+
+void Device::reportPower() {
+  uint8_t payload[kPowerReportBytes];
+  if (!leds_.powerReportDue(payload) || !hid_.ready()) {
+    return;
+  }
+  // As report 0x01: queued is sent, and a busy endpoint is tried again on the
+  // next pass.
+  if (tud_hid_n_report(0, kReportPower, payload, sizeof(payload))) {
+    leds_.powerReportSent(payload);
   }
 }
 
@@ -707,6 +785,7 @@ void Device::reportOverSerial() {
     Serial.printf("display feed: %lu refused for memory, %lu dropped\n",
                   static_cast<unsigned long>(feed_.refusedForMemory()), static_cast<unsigned long>(feed_.dropped()));
   }
+  leds_.reportOverSerial();
 }
 
 }  // namespace anydeck

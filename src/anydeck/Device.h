@@ -11,10 +11,15 @@
 #include "Display.h"
 #include "DisplayFeed.h"
 #include "Key.h"
+#include "Lamp.h"
 #include "Layout.h"
+#include "LedHub.h"
+#include "LedMatrix.h"
+#include "Leds.h"
 #include "OwnScreen.h"
 #include "RotaryEncoder.h"
 #include "BootScreen.h"
+#include "PowerSource.h"
 #include "StatusScreen.h"
 
 namespace anydeck {
@@ -50,7 +55,8 @@ struct Identity {
 // the Arduino core starts USB before setup() runs, and the PC reads what the
 // device is made of the moment it is plugged in. The order of the parts is
 // the order of the buttons anydeck sees: keys, encoders and toggle switches
-// each in the order given.
+// each in the order given. LED groups, LED matrices and lamps are numbered in
+// the order given too, each kind on its own.
 class Device : public USBHIDDevice {
  public:
   template <typename... Parts>
@@ -92,6 +98,10 @@ class Device : public USBHIDDevice {
   void add(Potentiometer& analog) { addAnalog(analog); }
   void add(Fader& analog) { addAnalog(analog); }
   void add(Display& display);
+  void add(LedGroup& group);
+  void add(LedMatrix& matrix);
+  void add(detail::LampBase& lamp);
+  void add(PowerSource& source);
   void addAnalog(detail::AnalogInput& analog);
   // Builds the report descriptor and registers the interface and the names.
   void finish();
@@ -100,6 +110,11 @@ class Device : public USBHIDDevice {
   void currentState(uint8_t* buffer) const;
   // Sends report 0x01 if anything changed and the PC listens.
   void report();
+  // Sends report 0x12 when what the LEDs draw changed.
+  void reportPower();
+
+  // A packet of report 0x20, to the display, the LEDs, or both.
+  void receiveDisplayPacket(const uint8_t* packet, uint16_t length);
 
   uint16_t capabilities(uint8_t* buffer, uint16_t length) const;
   // Bit n of the fast-buttons report to the parts, button n + 1.
@@ -136,6 +151,11 @@ class Device : public USBHIDDevice {
 
   USBHID hid_;
   detail::DisplayFeed feed_;
+  detail::LedHub leds_;
+  // USB task only: data packets go to the LEDs' matrix, after a paint there.
+  bool dataToLeds_ = false;
+  // USB task only: the page of the capability report the PC asks for next.
+  uint8_t capabilityPage_ = 0;
   StatusScreen statusScreen_{0, 0};
   OwnScreen* ownScreen_ = &statusScreen_;
   bool serialReport_ = true;

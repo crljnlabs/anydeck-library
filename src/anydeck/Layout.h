@@ -17,6 +17,8 @@ constexpr uint8_t kMaxKeys = 32;
 constexpr uint8_t kMaxEncoders = 4;
 constexpr uint8_t kMaxToggles = 16;
 constexpr uint8_t kMaxAnalogs = 8;
+// Lamps the PC writes as output reports of their own (Lamp, RgbLamp).
+constexpr uint8_t kMaxLamps = 8;
 constexpr uint8_t kMaxButtons = kMaxKeys + kMaxEncoders + kMaxToggles;
 constexpr uint8_t kFastButtonBytes = (kMaxButtons + 7) / 8;
 
@@ -24,16 +26,30 @@ constexpr uint8_t kFastButtonBytes = (kMaxButtons + 7) / 8;
 constexpr uint8_t kReportInput = 0x01;
 constexpr uint8_t kReportCapabilities = 0x10;
 constexpr uint8_t kReportFastButtons = 0x11;
+constexpr uint8_t kReportPower = 0x12;
 constexpr uint8_t kReportDisplay = 0x20;
+// Lamp n is written as output report kReportFirstLamp + n: one report each,
+// so writing one changes no other.
+constexpr uint8_t kReportFirstLamp = 0x02;
+
+// Input report 0x12, what the LEDs draw: its bytes after the id.
+constexpr uint8_t kPowerReportBytes = 10;
 
 // Room for the largest descriptor the limits above allow.
-constexpr uint16_t kMaxDescriptor = 512;
+constexpr uint16_t kMaxDescriptor = 768;
 
 namespace detail {
 
 // Generic Desktop usages of an analog input.
 constexpr uint8_t kUsageSlider = 0x36;
 constexpr uint8_t kUsageDial = 0x37;
+
+// What a lamp is, as the PC writes it.
+enum class LampKind : uint8_t {
+  kOnOff,     // one bit
+  kDimmable,  // 0..255
+  kRgb,       // red, green, blue, 0..255 each
+};
 
 struct Layout {
   uint8_t keys = 0;
@@ -42,7 +58,12 @@ struct Layout {
   uint8_t toggles = 0;
   uint8_t analogs = 0;
   uint8_t analogUsage[kMaxAnalogs] = {};
+  // Output report 0x20: a display, LED groups or LED matrices.
   bool display = false;
+  uint8_t lamps = 0;
+  LampKind lampKind[kMaxLamps] = {};
+  // Input report 0x12: there are LED groups or LED matrices.
+  bool ledPower = false;
 
   // Buttons are numbered in the descriptor's order: the keys, then the
   // encoders' clicks, then the toggle switches. Bit n of the fast-buttons
@@ -59,6 +80,9 @@ struct Layout {
   uint8_t encoderOffset(uint8_t encoder) const;  // its click byte, or its turn when it has none
   uint8_t togglesOffset() const;
   uint8_t analogOffset(uint8_t analog) const;
+
+  // Bytes of lamp n's output report after its id.
+  uint8_t lampBytes(uint8_t lamp) const { return lampKind[lamp] == LampKind::kRgb ? 3 : 1; }
 };
 
 // Writes the report descriptor; returns its length.

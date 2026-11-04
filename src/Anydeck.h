@@ -9,6 +9,13 @@
 //   void setup() { device.begin(); }
 //   void loop() { device.loop(); }
 //
+// LEDs the same way: a ring, a strip, a matrix, a lamp, and where the power
+// comes from -
+//
+//   anydeck::Ws2812 ring({.pin = 4, .count = 12, .shape = anydeck::LedShape::kRing});
+//   anydeck::Lamp power(5);
+//   Anydeck device({.manufacturer = "me", .product = "my-pad"}, key1, ring, power);
+//
 // README.md says what each part does and which build flags a device needs.
 
 #pragma once
@@ -16,8 +23,13 @@
 #include "anydeck/AnalogInput.h"
 #include "anydeck/Device.h"
 #include "anydeck/Display.h"
+#include "anydeck/Hub75Matrix.h"
 #include "anydeck/Key.h"
+#include "anydeck/Lamp.h"
+#include "anydeck/LedMatrix.h"
+#include "anydeck/Leds.h"
 #include "anydeck/OwnScreen.h"
+#include "anydeck/PowerSource.h"
 #include "anydeck/RotaryEncoder.h"
 #include "anydeck/StatusScreen.h"
 

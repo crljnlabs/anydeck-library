@@ -1,7 +1,8 @@
 # anydeck-library
 
 Build a USB device that [anydeck](https://github.com/crljnlabs/anydeck)
-understands - a keypad, a knob box, a screen - by naming its parts. The library
+understands - a keypad, a knob box, a screen, a ring of LEDs - by naming its
+parts. The library
 speaks anydeck's device contract (`docs/device-protocol.md` in the anydeck
 repository); you write no protocol code.
 
@@ -50,8 +51,14 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 - **Sleep:** the display goes dark after a while on the own screen, and the
   whole device turns frugal while the computer sleeps - woken by the computer,
   or waking it with a key.
+- **LEDs, report 0x20 and output reports:** rings and strips the PC lights
+  LED by LED, LED matrices it paints like a display, and single lamps it
+  switches or dims. Shown on "show" together with the display.
+- **Power for the LEDs, report 0x12:** the library estimates what the LEDs
+  draw, measures it where it can, dims every LED evenly when that is more
+  than the power source allows, and tells anydeck.
 - **A serial report** once a monitor is open: why the chip started, free
-  memory, what the display feed refused.
+  memory, what the display feed refused, what the LEDs draw.
 
 ## Parts
 
@@ -63,6 +70,14 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 | `anydeck::ToggleSwitch(pin)` | a switch that stays where it was put | **untested** |
 | `anydeck::Potentiometer(pin)` | rotary potentiometer on an ADC pin, absolute dial | **untested** |
 | `anydeck::Fader(pin)` | slide potentiometer on an ADC pin, absolute slider | **untested** |
+| `anydeck::Ws2812(config)` | ring or strip of WS2812, WS2812B, SK6812 (RGB or RGBW) | **untested** |
+| `anydeck::BoardLed()` | the dev board's own RGB LED, a WS2812 on the board's pin | **untested** |
+| `anydeck::Max7219Matrix(config)` | MAX7219 8 x 8 modules in a chain, one bit a dot | **untested** |
+| `anydeck::Ws2812Matrix(config)` | WS2812 matrix, any colour on every dot | **untested** |
+| `anydeck::Hub75Matrix(config)` | HUB75 panel, with ESP32-HUB75-MatrixPanel-DMA in the build | **untested, not built** |
+| `anydeck::Lamp(pin, options)` | an LED on a GPIO, on and off or dimmable | **untested** |
+| `anydeck::RgbLamp(r, g, b, options)` | an RGB LED on three PWM pins | **untested** |
+| `anydeck::PowerSource(config)` | where the power comes from, and what is measured | **untested** |
 
 Tested means: on the crljn keypad, six keys, one encoder and a 1.69" ST7789
 panel, with anydeck on macOS. The untested parts follow the contract on paper
@@ -94,8 +109,10 @@ constructor, not into `setup()`: the Arduino core starts USB before `setup()`
 runs, and the PC reads what the device is made of the moment it is plugged in.
 
 One device takes up to 32 keys, 4 encoders, 16 toggle switches, 8
-potentiometers and faders together, and one display. More are left out, and
-the serial log says so.
+potentiometers and faders together, one display, 8 LED groups, 4 LED
+matrices, 8 lamps and one power source. More are left out, and the serial log
+says so. LED groups, matrices and lamps are numbered in the order given, each
+kind on its own; anydeck names them after that number, so keep the order.
 
 ## The display
 
@@ -164,6 +181,130 @@ it plays.
 The pictures are rendered from the anydeck frontend's own artwork by
 `tools/boot-art` (headless Chrome) and kept in flash, about 100 KB. The word
 is set in Ubuntu Bold, the face anydeck's app ships (Ubuntu Font Licence).
+
+## LEDs
+
+Three kinds, each declared like any other part and handed to the device:
+
+| | over the cable | lit by |
+|---|---|---|
+| **LED group** - a ring or a strip | capability entry `0x05` | packets `0x10` colours and `0x11` fill, shown on "show" |
+| **LED matrix** | a display (entry `0x02`) of shape "LED dots", painted | packet `0x0D` paint, shown on "show"; `0x04` brightness |
+| **Lamp** - one LED on a GPIO | LED page usages in the report descriptor, an output report each | the PC writes the report; it lights at once |
+
+Until anydeck's first "show", and after it hands the device back ("own
+screen"), groups and matrices are dark. While the computer sleeps, every LED
+is off. Colours arrive as anydeck means them, gamma included; the library
+only puts them into the order the chip wants.
+
+### Rings and strips
+
+```cpp
+anydeck::Ws2812 ring({
+    .pin = 4,
+    .count = 12,
+    .shape = anydeck::LedShape::kRing,
+    .startAngle = 270,          // where LED 0 sits: 0 right, 90 bottom, 270 top
+    .reversed = false,          // true: anticlockwise (a line: from the right)
+    .sizeTenthMm = 330,         // ring: the circle's diameter; line: first to last LED
+});
+anydeck::Ws2812 strip({.pin = 5, .count = 30, .sizeTenthMm = 4833});
+anydeck::Ws2812 rgbw({.pin = 6, .count = 60, .white = true});  // SK6812 RGBW
+anydeck::BoardLed board;  // the board's own RGB LED: GPIO48 on an ESP32-S3-DevKitC
+```
+
+LEDs count from the data pin. Where each one sits anydeck works out from
+shape, start and direction. `.order` is the chip's colour order -
+`ColourOrder::kGRB` unless said, which is right for WS2812, WS2812B and
+SK6812; `.white` makes it RGBW. One LED is a group of one.
+
+The LEDs are driven by the ESP32's RMT in the background, one channel per
+group or WS2812 matrix: four on an ESP32-S3. Put 300-500 Ω in the data line
+and a capacitor across the LEDs' supply; 3.3 V data reaches a WS2812 over a
+short wire, a long one wants a level shifter.
+
+Another chip is another driver: a class deriving from `anydeck::LedGroup`
+that writes the colours out in `beginChip()` and `writeChip()` (`Leds.h`).
+
+### Matrices
+
+```cpp
+// Four MAX7219 modules: 32 x 8, one bit a dot, 16 steps of brightness.
+anydeck::Max7219Matrix matrix({
+    .dataPin = 11, .clockPin = 12, .csPin = 10,
+    .modules = 4,
+    .module = anydeck::Max7219Module::kFc16,  // kParola, kGeneric, kIcStation
+    .inputRight = true,   // the first module, at DIN, is on the right
+    .rotation = 0,        // quarter turns; 1 and 3 make it 8 x 32
+});
+
+// A WS2812 matrix: any colour on every dot.
+anydeck::Ws2812Matrix panel({
+    .pin = 6, .width = 32, .height = 8,
+    .columns = true,      // wired down columns (else along rows)
+    .serpentine = true,   // every other one backwards
+    .startRight = false, .startBottom = false,  // where LED 0 is
+});
+```
+
+Width and height come from the declaration: four MAX7219 modules are 32 x 8.
+anydeck sees a display in the shape "LED dots", painted - it sends finished
+pictures in the display's pixel format - and lights it like a ring, not in
+the display tab. A MAX7219 matrix tells anydeck its dots are red; one that
+comes out mirrored or upside down wants another `.module` or `.rotation`.
+The MAX7219 is driven over three plain GPIOs, so it takes no SPI bus from the
+display.
+
+A HUB75 panel needs ESP32-HUB75-MatrixPanel-DMA in `lib_deps`; without it
+`Hub75Matrix` does not exist and everything else builds as before
+(`Hub75Matrix.h`). Another panel is a class deriving from
+`anydeck::LedMatrix` with `beginPanel()` and `drawPanel()`.
+
+### Lamps
+
+```cpp
+anydeck::Lamp power(13);                                         // on and off
+anydeck::Lamp glow(14, anydeck::Lamp::kDimmable);                // 0..255, PWM
+anydeck::Lamp sink(15, anydeck::Lamp::kDimmable | anydeck::Lamp::kActiveLow);
+anydeck::RgbLamp mood(16, 17, 18);                               // red, green, blue
+anydeck::RgbLamp anode(16, 17, 18, anydeck::RgbLamp::kCommonAnode);
+```
+
+anydeck sees an LED (Generic Indicator, one bit or 0..255) or an RGB LED
+(red, green and blue channels in an RGB LED collection), each in an output
+report of its own, ids 0x02 on.
+
+### Power
+
+A WS2812 draws up to 60 mA at full white; a white ring of 12 is 0.7 A, more
+than a USB port gives. So the library estimates what the LEDs draw from the
+colours they show (20 mA per colour at full, as FastLED does), and when that
+is more than allowed, it dims **all** LEDs evenly, as little as needed - the
+groups and the WS2812 matrices; a MAX7219 and a HUB75 limit their own
+current. It tells anydeck in input report 0x12: how bright the LEDs really
+are, why, what they would need, the limit.
+
+```cpp
+anydeck::PowerSource power({
+    .kind = anydeck::PowerKind::kSupply,
+    .milliamps = 4000,         // what the source gives; 0: USB's 500
+    .boardMilliamps = 100,     // what the board takes itself; the LEDs get the rest
+    .voltagePin = 1,           // a divider from the LEDs' 5 V to an ADC pin
+    .dividerTopOhms = 10000,   // supply to pin
+    .dividerBottomOhms = 10000,// pin to GND
+    .lowMillivolts = 4500,     // below this the LEDs dim
+    .ina219Sda = 8, .ina219Scl = 9,  // an INA219 in the LEDs' supply line
+});
+```
+
+Without a `PowerSource` the device takes USB, 500 mA, of which the LEDs may
+draw 400. The limit starts as the source's every time: anydeck can raise it,
+or lift it, for as long as the device runs (packet `0x12`), and the device
+remembers nothing. Measuring is optional and makes it safer: with a voltage
+divider the LEDs dim while the voltage sinks, before the processor browns
+out; with an INA219 (its address is found on its own) they dim while they
+draw more than the limit. After a brownout the device says so in report
+0x12 until anydeck has heard it, and anydeck puts a raised limit back.
 
 ## Sleep
 
@@ -251,6 +392,8 @@ Next to a checkout instead of from git: `lib_deps = symlink://../anydeck-library
 
 - `examples/Keypad`: the crljn keypad - six keys, an encoder, a display.
 - `examples/Knobs`: two keys and two encoders, no display.
+- `examples/Leds`: a bare ESP32-S3 with a ring, a strip, a MAX7219 matrix and
+  an RGB LED.
 
 Build one without a project of your own:
 
@@ -264,6 +407,10 @@ pio ci examples/Keypad --lib . --project-conf examples/platformio.ini
   needed; the crljn keypad's has to stay byte for byte what it was, because
   anydeck names elements after their usages. The command is at the top of the
   file.
+- `test/leds` checks the LEDs' pieces the same way: the capability entries
+  and their pages, the LED packets into a group's buffer, painting a matrix,
+  the power estimate and the dimming, where a matrix's pixels sit. Its
+  expected bytes come from anydeck's virtual device.
 - `-D ANYDECK_USB_STRESS=1` builds a test that sends a report every 10 ms
   whether anything changed or not. Send display pictures meanwhile: a USB
   stack that cannot take both at once drops the device off the bus.
