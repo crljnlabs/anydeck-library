@@ -1,7 +1,10 @@
 // A HUB75 panel through ESP32-HUB75-MatrixPanel-DMA - only when that library
-// is in the build. Add it to lib_deps:
+// is in the build. Add it to lib_deps, and NO_GFX to the build flags -
+// anydeck draws the pictures itself, and without it that library wants
+// Adafruit GFX as well:
 //
 //   lib_deps = mrfaptastic/ESP32 HUB75 LED MATRIX PANEL DMA Display
+//   build_flags = -D NO_GFX=1
 //
 // and, in the Arduino IDE, include its header in the sketch before Anydeck.h:
 //
@@ -10,8 +13,7 @@
 // Without it, everything else builds as before and Hub75Matrix does not
 // exist.
 //
-// UNTESTED: written against the library's documented interface, not built
-// against it and not tried on a panel.
+// UNTESTED: builds against version 3.1.0, not tried on a panel.
 
 #pragma once
 

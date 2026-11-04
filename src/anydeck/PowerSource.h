@@ -1,7 +1,10 @@
 // Where the device's power comes from, and what of it the LEDs may draw.
 //
 // Without one the device takes USB, 500 mA. The LEDs get what the source
-// gives less what the board itself takes; when they would draw more, every
+// gives less what the rest of the device takes: the board, the displays at
+// their brightness of the moment, and whatever else is declared. Each is
+// estimated unless declared (boardMilliamps, otherMilliamps here, a
+// display's milliamps). When the LEDs would draw more than they get, every
 // LED of the device is dimmed evenly, as little as needed, and anydeck is told
 // (input report 0x12). anydeck may raise or lift the limit (packet 0x12) until
 // the device starts again - it remembers nothing.
@@ -35,9 +38,13 @@ struct PowerConfig {
   PowerKind kind = PowerKind::kUsb;
   // What the source gives, mA. 0 takes USB's 500.
   uint16_t milliamps = 0;
-  // What the board takes itself - the processor, a display - mA. The LEDs get
-  // the rest.
-  uint16_t boardMilliamps = 100;
+  // What the board takes itself - processor, USB, voltage regulator - mA.
+  // 0: what the chip is known for (boardMilliampsFor()). Displays and LEDs
+  // are not part of it; they count on their own.
+  uint16_t boardMilliamps = 0;
+  // Anything else on the same supply that the library does not know of -
+  // sensors, a buzzer, a fan - mA.
+  uint16_t otherMilliamps = 0;
 
   // A voltage divider from the LEDs' supply to an ADC pin: top from the
   // supply to the pin, bottom from the pin to GND. -1: none.
@@ -64,10 +71,15 @@ class PowerSource {
 
   // What the source gives, mA.
   uint16_t milliamps() const { return config_.milliamps > 0 ? config_.milliamps : 500; }
-  // What the LEDs may draw of it, mA.
-  uint16_t ledMilliamps() const {
-    return milliamps() > config_.boardMilliamps ? static_cast<uint16_t>(milliamps() - config_.boardMilliamps) : 0;
-  }
+  // What the board takes: declared, or what its chip is known for.
+  uint16_t boardMilliamps() const { return config_.boardMilliamps > 0 ? config_.boardMilliamps : chipMilliamps(); }
+  // What the LEDs may draw of the source while the displays take
+  // `displayMilliamps`, mA.
+  uint16_t ledMilliamps(uint32_t displayMilliamps) const;
+
+  // What a board with this chip takes, rough figures from the data sheets with
+  // room to spare: an ESP32-S3 80 mA, an ESP32-S2 60 mA, any other 100 mA.
+  static uint16_t chipMilliamps();
 
   // After begin(): what is measured. An INA219 that did not answer counts as
   // none.

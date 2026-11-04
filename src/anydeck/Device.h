@@ -129,6 +129,8 @@ class Device : public USBHIDDevice {
   void updatePower(bool activity, bool ownScreenShown);
   void applyPcBrightness();
   void sleepDisplay();
+  // What the displays draw now, mA: less for the LEDs.
+  uint32_t displayMilliamps() const;
   void wakeDisplay();
 
   // --- the boot screen -------------------------------------------------------

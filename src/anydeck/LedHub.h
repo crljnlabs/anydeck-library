@@ -49,8 +49,8 @@ class LedHub {
 
   // --- setup() ----------------------------------------------------------------
   // `brownout`: the chip started after a brownout - said in report 0x12 until
-  // anydeck has heard it.
-  void begin(bool brownout);
+  // anydeck has heard it. `displayMilliamps`: what the displays draw now.
+  void begin(bool brownout, uint32_t displayMilliamps);
 
   // --- the USB task -----------------------------------------------------------
   // A packet of report 0x20 for the LEDs: 0x10, 0x11, 0x12, "show", "own
@@ -63,10 +63,12 @@ class LedHub {
 
   // --- the main loop -----------------------------------------------------------
   // Lights what changed, dimmed as the power allows; dark while the computer
-  // sleeps.
-  void update(bool suspended);
-  // Report 0x12 when it is due: what changed, at most every 250 ms for what
-  // the LEDs need alone. True and the 10 bytes in `out` if one is due.
+  // sleeps. `displayMilliamps`: what the displays draw now - the LEDs get
+  // less while they are bright.
+  void update(bool suspended, uint32_t displayMilliamps);
+  // Report 0x12 when it is due: the dimming beginning or ending, its reason,
+  // the limits at once; how deep it is and what the LEDs need at most every
+  // 500 ms. True and the 10 bytes in `out` if one is due.
   bool powerReportDue(uint8_t* out);
   // The report from powerReportDue() went out.
   void powerReportSent(const uint8_t* sent);

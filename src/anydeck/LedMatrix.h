@@ -90,6 +90,8 @@ class LedMatrix {
   bool lightDark();
   // The brightness the PC set since the last call, or -1.
   int16_t takeBrightness();
+  // Sets it on the panel; what the picture draws is counted anew.
+  void setBrightness(uint8_t brightness);
 
   MatrixDescription description_;
   bool ready_ = false;
@@ -136,8 +138,9 @@ struct Max7219Config {
 
 // MAX7219 8 x 8 modules in a chain: one bit a dot, dimmable in 16 steps for
 // all dots at once. Driven over three GPIOs, bit by bit - no SPI bus taken.
-// Its dots do not count toward the LEDs' power: the MAX7219 limits their
-// current itself.
+// Its dots count toward the LEDs' power, about 5 mA a lit dot at full
+// brightness (a module all lit: 310 mA), and are dimmed with the rest when
+// the power runs short.
 class Max7219Matrix : public LedMatrix {
  public:
   explicit Max7219Matrix(const Max7219Config& config);
@@ -146,13 +149,19 @@ class Max7219Matrix : public LedMatrix {
   bool beginPanel() override;
   bool drawPanel(const uint8_t* frame, uint8_t level) override;
   void setPanelBrightness(uint8_t brightness) override;
+  uint32_t milliampsFor(const uint8_t* frame) const override;
 
  private:
   void sendAll(uint8_t reg, uint8_t value);
   void send(uint8_t reg, const uint8_t* values);
+  // The intensity register for the brightness set, dimmed to `level`.
+  void sendIntensity(uint8_t level);
 
   Max7219Config config_;
   detail::Max7219Wiring wiring_;
+  uint8_t brightness_ = 0;    // as the PC set it, 0..255
+  int16_t intensity_ = -1;    // in the register, 0..15, or 0x100 shut down; -1 unknown
+  uint8_t level_ = 255;       // the power's dimming, last drawn
   static constexpr uint8_t kMaxModules = 16;
   uint8_t digits_[kMaxModules][8] = {};
 };

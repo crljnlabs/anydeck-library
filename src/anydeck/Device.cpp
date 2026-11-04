@@ -220,7 +220,7 @@ void Device::begin() {
       Serial.println("no memory for the display feed: the PC cannot draw");
     }
   }
-  leds_.begin(startedBecause_ == ESP_RST_BROWNOUT);
+  leds_.begin(startedBecause_ == ESP_RST_BROWNOUT, displayMilliamps());
 
   cpuMhzAwake_ = getCpuFrequencyMhz();
   lastActivityMs_ = millis();
@@ -263,6 +263,8 @@ void Device::begin() {
 }
 
 // --- loop() --------------------------------------------------------------------
+
+uint32_t Device::displayMilliamps() const { return display_ != nullptr ? display_->milliamps() : 0; }
 
 void Device::loop() {
   using Event = detail::DebouncedInput::Event;
@@ -330,7 +332,7 @@ void Device::loop() {
   }
 
   updatePower(activity, ownScreenShown);
-  leds_.update(power_ == Power::kSuspended);
+  leds_.update(power_ == Power::kSuspended, displayMilliamps());
 
   report();
   reportPower();

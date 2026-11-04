@@ -30,6 +30,12 @@ struct DisplayConfig {
   uint16_t physicalWidthTenthMm = 0;
   uint16_t physicalHeightTenthMm = 0;
 
+  // What the display draws at full brightness, mA - its backlight above all.
+  // 0: estimated from its pixels, about 10 mA plus 1 mA for every 2000 (a
+  // 240 x 280 panel: 44 mA). It counts against what the LEDs may draw, at the
+  // brightness of the moment.
+  uint16_t milliamps = 0;
+
   // The backlight fades in to this at the start, over fadeInMs.
   uint8_t brightness = 220;
   uint16_t fadeInMs = 400;
@@ -69,6 +75,10 @@ class Display {
   void fadeBrightness(uint8_t target, uint16_t durationMs);
 
   TFT_eSPI& tft() { return tft_; }
+
+  // What the display draws now, mA: DisplayConfig::milliamps or the
+  // estimate, at the brightness of the moment.
+  uint16_t milliamps() const;
 
   // --- the safe area ---------------------------------------------------------
   // Everything readable stays this far from the edges: far enough that the
