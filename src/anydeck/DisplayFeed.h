@@ -11,7 +11,8 @@
 //   0x02 data        number within the piece (2), then up to 60 bytes
 //   0x03 show        what changed since the last show appears at once
 //   0x04 brightness  display (1), 0..255
-//   0x05 own screen  the device goes back to drawing its own screen
+//   0x05 own screen  display (1): it goes back to the device's own screen;
+//                    0xFF: every display does, and the LEDs
 //   0x06 clear       display (1): every piece gone
 //   0x07 piece       display, id (1 each), x, y (2 each, signed), width, height
 //                    (2 each), form (1), length of the colours, length of the
@@ -49,7 +50,8 @@
 //   4 from the top     5 clockwise from `start` over `sweep` degrees, around
 //                      the centre (0° points right, angles grow clockwise)
 //
-// Packets arrive on the USB task. Pieces are only decoded into PSRAM there -
+// Each display has a feed of its own; the device hands it the packets that
+// name it, and the data after them. Packets arrive on the USB task. Pieces are only decoded into PSRAM there -
 // drawing over SPI would hold up USB - and the main loop puts together what
 // changed and pushes it to the panel when a "show" came in.
 
@@ -59,10 +61,12 @@
 
 #include <atomic>
 
-#include "Display.h"
 #include "Qoi565.h"
 
 namespace anydeck {
+
+class Display;
+
 namespace detail {
 
 class DisplayFeed {

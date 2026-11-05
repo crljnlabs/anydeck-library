@@ -133,13 +133,11 @@ void Device::addAnalog(detail::AnalogInput& analog) {
 }
 
 void Device::add(Display& display) {
-  // One display for now: report 0x20 names a display index, but TFT_eSPI
-  // drives one panel per firmware.
-  if (display_ != nullptr) {
+  if (displayCount_ >= kMaxDisplays) {
     ++leftOut_;
     return;
   }
-  display_ = &display;
+  displays_[displayCount_++] = &display;
   layout_.display = true;
   static detail::BootScreen boot;
   boot_ = &boot;
@@ -172,13 +170,13 @@ void Device::add(PowerSource& source) {
 void Device::finish() {
   // LEDs: the matrices are displays after the device's own, the lamps output
   // reports of their own, and groups or matrices say what they draw.
-  leds_.setFirstDisplay(display_ != nullptr ? 1 : 0);
+  leds_.setFirstDisplay(displayCount_);
   layout_.lamps = leds_.lamps();
   for (uint8_t i = 0; i < layout_.lamps; ++i) {
     layout_.lampKind[i] = leds_.lampKind(i);
   }
   layout_.ledPower = leds_.lights();
-  layout_.display = display_ != nullptr || leds_.lights();
+  layout_.display = displayCount_ > 0 || leds_.lights();
   descriptorLength_ = detail::buildDescriptor(layout_, descriptor_);
   statusScreen_ = StatusScreen(layout_.keys, layout_.encoders);
   gIdentity = &identity_;
@@ -200,26 +198,7 @@ void Device::begin() {
     Serial.printf("anydeck: %u parts left out - more than one device takes\n", leftOut_);
   }
 
-  if (display_ != nullptr) {
-    display_->begin();
-    const DisplayConfig& config = display_->config();
-    // The boot screen fades its logo in itself, on a ground that is nearly
-    // black: the light can come up at once.
-    booting_ = config.bootScreen && boot_ != nullptr && boot_->begin(*display_);
-    if (booting_) {
-      display_->setBrightness(config.brightness);
-      feed_.setHeld(true);
-    } else {
-      if (ownScreen_ != nullptr) {
-        ownScreen_->begin(*display_);
-      }
-      display_->fadeBrightness(config.brightness, display_->dimmable() ? config.fadeInMs : 0);
-    }
-    brightnessAwake_ = config.brightness;
-    if (!feed_.begin(*display_)) {
-      Serial.println("no memory for the display feed: the PC cannot draw");
-    }
-  }
+  beginDisplays();
   leds_.begin(startedBecause_ == ESP_RST_BROWNOUT, displayMilliamps());
 
   cpuMhzAwake_ = getCpuFrequencyMhz();
@@ -253,8 +232,8 @@ void Device::begin() {
 
   Serial.printf("anydeck ready: %u keys, %u encoders, %u toggle switches, %u analog", layout_.keys,
                 layout_.encoders, layout_.toggles, layout_.analogs);
-  if (display_ != nullptr) {
-    Serial.printf(", %dx%d display", display_->width(), display_->height());
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    Serial.printf(", %dx%d display", displays_[i]->width(), displays_[i]->height());
   }
   if (leds_.groups() + leds_.matrices() + leds_.lamps() > 0) {
     Serial.printf(", %u LED groups, %u LED matrices, %u lamps", leds_.groups(), leds_.matrices(), leds_.lamps());
@@ -262,9 +241,79 @@ void Device::begin() {
   Serial.println();
 }
 
+void Device::beginDisplays() {
+  // The first display that wants the boot screen gets it; the others show
+  // their own screens meanwhile. Every feed holds the PC's pictures until the
+  // boot screen ends, so all of them change at once.
+  if (displayCount_ > 0 && !displays_[0]->ownScreenChosen_) {
+    displays_[0]->ownScreen_ = &statusScreen_;
+  }
+  uint16_t fadeMs = 0;
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    Display& display = *displays_[i];
+    const DisplayConfig& config = display.config();
+    display.brightnessAwake_ = config.brightness;
+    if (!display.begin()) {
+      Serial.printf("display %u: could not start - no SPI bus left for its pins\n", i);
+      continue;
+    }
+    if (!display.feed_.begin(display)) {
+      Serial.printf("display %u: no memory for its pictures - the PC cannot draw on it\n", i);
+    }
+    // The boot screen fades its logo in itself, on a ground that is nearly
+    // black: the light can come up at once.
+    if (bootDisplay_ == nullptr && config.bootScreen && boot_ != nullptr && boot_->begin(display)) {
+      bootDisplay_ = &display;
+      display.setBrightness(config.brightness);
+      continue;
+    }
+    showOwnScreen(display);
+    if (display.dimmable() && config.fadeInMs > fadeMs) {
+      fadeMs = config.fadeInMs;
+    }
+  }
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    displays_[i]->feed_.setHeld(bootDisplay_ != nullptr);
+  }
+
+  // The others fade in together, each over its own fadeInMs.
+  constexpr uint8_t kSteps = 32;
+  for (uint8_t step = 1; step <= kSteps; ++step) {
+    const uint32_t at = static_cast<uint32_t>(fadeMs) * step / kSteps;
+    for (uint8_t i = 0; i < displayCount_; ++i) {
+      Display& display = *displays_[i];
+      if (&display == bootDisplay_ || !display.begun_) {
+        continue;
+      }
+      const DisplayConfig& config = display.config();
+      const uint32_t share = config.fadeInMs == 0 || !display.dimmable() || at >= config.fadeInMs
+                                 ? 255
+                                 : at * 255 / config.fadeInMs;
+      display.setBrightness(static_cast<uint8_t>(config.brightness * share / 255));
+    }
+    if (fadeMs > 0) {
+      delay(fadeMs / kSteps);
+    }
+  }
+}
+
+void Device::showOwnScreen(Display& display) {
+  if (display.ownScreen_ != nullptr) {
+    display.ownScreen_->begin(display);
+  } else {
+    display.gfx().fillScreen(static_cast<uint16_t>(0));
+  }
+}
+
 // --- loop() --------------------------------------------------------------------
 
-uint32_t Device::displayMilliamps() const { return display_ != nullptr ? display_->milliamps() : 0; }
+uint32_t Device::displayMilliamps() const {
+  uint32_t milliamps = 0;
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    milliamps += displays_[i]->milliamps();
+  }
+  return milliamps;
+}
 
 void Device::loop() {
   using Event = detail::DebouncedInput::Event;
@@ -280,15 +329,19 @@ void Device::loop() {
       encoder.step(direction);
       pendingRotation_[i] += direction;
       activity = true;
-      if (ownScreen_ != nullptr) {
-        ownScreen_->onEncoderTurn(i, direction, encoder.position());
+      for (uint8_t d = 0; d < displayCount_; ++d) {
+        if (displays_[d]->ownScreen_ != nullptr) {
+          displays_[d]->ownScreen_->onEncoderTurn(i, direction, encoder.position());
+        }
       }
     }
     const Event event = encoder.updateButton();
     if (event != Event::kNone) {
       activity = true;
-      if (ownScreen_ != nullptr) {
-        ownScreen_->onEncoderButton(i, event == Event::kPressed);
+      for (uint8_t d = 0; d < displayCount_; ++d) {
+        if (displays_[d]->ownScreen_ != nullptr) {
+          displays_[d]->ownScreen_->onEncoderButton(i, event == Event::kPressed);
+        }
       }
     }
   }
@@ -296,8 +349,10 @@ void Device::loop() {
     const Event event = keys_[i]->update();
     if (event != Event::kNone) {
       activity = true;
-      if (ownScreen_ != nullptr) {
-        ownScreen_->onKey(i, event == Event::kPressed);
+      for (uint8_t d = 0; d < displayCount_; ++d) {
+        if (displays_[d]->ownScreen_ != nullptr) {
+          displays_[d]->ownScreen_->onKey(i, event == Event::kPressed);
+        }
       }
     }
   }
@@ -308,30 +363,37 @@ void Device::loop() {
     activity = analogs_[i]->update() || activity;
   }
 
-  bool ownScreenShown = false;
-  if (display_ != nullptr) {
-    if (feed_.takeOwnScreenRequest()) {
-      if (booting_) {
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    Display& display = *displays_[i];
+    if (!display.begun_) {
+      continue;
+    }
+    if (display.feed_.takeOwnScreenRequest()) {
+      if (&display == bootDisplay_) {
         endBoot();  // ends on the own screen, drawn there
-      } else if (ownScreen_ != nullptr) {
-        ownScreen_->begin(*display_);
       } else {
-        display_->tft().fillScreen(TFT_BLACK);
+        showOwnScreen(display);
       }
       lastActivityMs_ = millis();
     }
-    applyPcBrightness();
-    if (booting_) {
-      updateBoot();
+    applyPcBrightness(display);
+  }
+  if (bootDisplay_ != nullptr) {
+    updateBoot();
+  }
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    Display& display = *displays_[i];
+    if (!display.begun_) {
+      continue;
     }
-    const bool pcPicture = feed_.update();
-    ownScreenShown = !booting_ && !pcPicture;
-    if (ownScreenShown && ownScreen_ != nullptr && power_ == Power::kAwake) {
-      ownScreen_->update();
+    const bool pcPicture = display.feed_.update();
+    display.ownScreenShown_ = &display != bootDisplay_ && !pcPicture;
+    if (display.ownScreenShown_ && display.ownScreen_ != nullptr && power_ == Power::kAwake && !display.asleep_) {
+      display.ownScreen_->update();
     }
   }
 
-  updatePower(activity, ownScreenShown);
+  updatePower(activity);
   leds_.update(power_ == Power::kSuspended, displayMilliamps());
 
   report();
@@ -362,30 +424,20 @@ void Device::loop() {
 
 // --- sleep -----------------------------------------------------------------------
 
-void Device::applyPcBrightness() {
-  const int16_t brightness = feed_.takeBrightness();
+void Device::applyPcBrightness(Display& display) {
+  const int16_t brightness = display.feed_.takeBrightness();
   if (brightness < 0) {
     return;
   }
   // The PC decides about a display it set: asleep, the value waits for the
   // wake; awake, it takes effect - 0 putting the panel to sleep as well.
-  brightnessAwake_ = static_cast<uint8_t>(brightness);
-  if (power_ == Power::kAwake) {
-    display_->setBrightness(brightnessAwake_);
+  display.brightnessAwake_ = static_cast<uint8_t>(brightness);
+  if (power_ == Power::kAwake && !display.asleep_) {
+    display.setBrightness(display.brightnessAwake_);
   }
 }
 
-void Device::sleepDisplay() {
-  display_->setBrightness(0);
-  power_ = Power::kDisplayAsleep;
-}
-
-void Device::wakeDisplay() {
-  display_->setBrightness(brightnessAwake_);
-  power_ = Power::kAwake;
-}
-
-void Device::updatePower(bool activity, bool ownScreenShown) {
+void Device::updatePower(bool activity) {
   const uint32_t now = millis();
   if (activity) {
     lastActivityMs_ = now;
@@ -396,8 +448,8 @@ void Device::updatePower(bool activity, bool ownScreenShown) {
   // device, so a power bank does not count.
   if (tud_suspended()) {
     if (power_ != Power::kSuspended) {
-      if (display_ != nullptr) {
-        display_->setBrightness(0);
+      for (uint8_t i = 0; i < displayCount_; ++i) {
+        displays_[i]->setBrightness(0);
       }
       // Not below 80 MHz: lower, the processor runs off the crystal, and the
       // PLL the USB peripheral needs to see the computer wake may stop.
@@ -416,20 +468,28 @@ void Device::updatePower(bool activity, bool ownScreenShown) {
     memset(pendingRotation_, 0, sizeof(pendingRotation_));
     lastActivityMs_ = now;
     power_ = Power::kAwake;
-    if (display_ != nullptr) {
-      display_->setBrightness(brightnessAwake_);
+    for (uint8_t i = 0; i < displayCount_; ++i) {
+      Display& display = *displays_[i];
+      display.asleep_ = false;
+      if (display.begun_) {
+        display.setBrightness(display.brightnessAwake_);
+      }
     }
     return;
   }
 
-  if (display_ == nullptr) {
-    return;
-  }
-  const uint32_t sleepAfter = display_->config().sleepAfterMs;
-  if (power_ == Power::kDisplayAsleep && (activity || !ownScreenShown)) {
-    wakeDisplay();
-  } else if (power_ == Power::kAwake && sleepAfter > 0 && ownScreenShown && now - lastActivityMs_ >= sleepAfter) {
-    sleepDisplay();
+  // Each display on its own: asleep after its sleepAfterMs on the own screen,
+  // awake again with the next key or turn, or the PC drawing on it.
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    Display& display = *displays_[i];
+    const uint32_t sleepAfter = display.config().sleepAfterMs;
+    if (display.asleep_ && (activity || !display.ownScreenShown_)) {
+      display.asleep_ = false;
+      display.setBrightness(display.brightnessAwake_);
+    } else if (!display.asleep_ && sleepAfter > 0 && display.ownScreenShown_ && now - lastActivityMs_ >= sleepAfter) {
+      display.asleep_ = true;
+      display.setBrightness(0);
+    }
   }
 }
 
@@ -440,24 +500,27 @@ void Device::updateBoot() {
   if (!boot_->animationDone()) {
     return;
   }
-  // The PC's first picture ends it, shown whole and at once. So does no
-  // computer at all - a power bank - or one that sends nothing: anydeck is not
-  // running there.
-  if (feed_.hasPicture() || !tud_mounted() || boot_->waitingMs() >= kBootWaitMs) {
+  // The PC's first picture ends it, on any display, and every display shows
+  // its whole at once. So does no computer at all - a power bank - or one
+  // that sends nothing: anydeck is not running there.
+  bool picture = false;
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    picture = picture || displays_[i]->feed_.hasPicture();
+  }
+  if (picture || !tud_mounted() || boot_->waitingMs() >= kBootWaitMs) {
     endBoot();
   }
 }
 
 void Device::endBoot() {
-  booting_ = false;
+  Display& display = *bootDisplay_;
+  bootDisplay_ = nullptr;
   boot_->end();
-  feed_.setHeld(false);
-  if (!feed_.hasPicture()) {
-    if (ownScreen_ != nullptr) {
-      ownScreen_->begin(*display_);
-    } else {
-      display_->tft().fillScreen(TFT_BLACK);
-    }
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    displays_[i]->feed_.setHeld(false);
+  }
+  if (!display.feed_.hasPicture()) {
+    showOwnScreen(display);
   }
   lastActivityMs_ = millis();
 }
@@ -592,27 +655,30 @@ uint16_t Device::capabilities(uint8_t* buffer, uint16_t length) const {
   // PC reads it once.
   static detail::CapabilityList list;
   list.clear();
-  const uint8_t displays = static_cast<uint8_t>((display_ != nullptr ? 1 : 0) + leds_.matrices());
+  const uint8_t displays = static_cast<uint8_t>(displayCount_ + leds_.matrices());
   const uint8_t info[] = {detail::kProtocolVersion, displays};
   list.add(detail::kEntryDeviceInfo, info, sizeof(info));
 
-  if (display_ != nullptr) {
+  // The room for kept pictures is shared out evenly.
+  const uint16_t keep = displayCount_ > 0 ? keepKb() / displayCount_ : 0;
+  for (uint8_t i = 0; i < displayCount_; ++i) {
     // Mandatory fields first, then the optional ones in a fixed order, up to
-    // the room for kept pictures: what this display has always said.
-    const DisplayConfig& config = display_->config();
+    // the room for kept pictures: what a display has always said.
+    const Display& display = *displays_[i];
+    const DisplayConfig& config = display.config();
     detail::DisplayEntry entry;
-    entry.width = static_cast<uint16_t>(display_->width());
-    entry.height = static_cast<uint16_t>(display_->height());
+    entry.width = static_cast<uint16_t>(display.width());
+    entry.height = static_cast<uint16_t>(display.height());
     entry.pixelFormat = detail::kPixelFormatRgb565;
-    entry.index = 0;
+    entry.index = i;
     entry.rotation = config.rotation;
     entry.cornerRadius = config.cornerRadius;
     entry.physicalWidthTenthMm = config.physicalWidthTenthMm;
     entry.physicalHeightTenthMm = config.physicalHeightTenthMm;
     entry.flags = static_cast<uint8_t>(detail::kFlagPieces | detail::kFlagPacks |
-                                       (keepKb() > 0 ? detail::kFlagKeeps : 0) |
-                                       (display_->dimmable() ? detail::kFlagDimmable : 0));
-    entry.keepKb = keepKb();
+                                       (keep > 0 ? detail::kFlagKeeps : 0) |
+                                       (display.dimmable() ? detail::kFlagDimmable : 0));
+    entry.keepKb = keep;
     entry.length = 15;
     uint8_t payload[22];
     list.add(detail::kEntryDisplay, payload, detail::writeDisplayEntry(entry, payload));
@@ -681,13 +747,16 @@ void Device::receiveDisplayPacket(const uint8_t* packet, uint16_t length) {
   if (length == 0) {
     return;
   }
-  const bool screen = display_ != nullptr;
   switch (packet[0]) {
-    case detail::kPacketShow:
     case detail::kPacketOwnScreen:
+      if (length >= 2 && packet[1] != detail::kEveryDisplay) {
+        break;  // names a display, as the rest below
+      }
+      [[fallthrough]];
+    case detail::kPacketShow:
       // For every display and every LED at once.
-      if (screen) {
-        feed_.receive(packet, length);
+      for (uint8_t i = 0; i < displayCount_; ++i) {
+        displays_[i]->feed_.receive(packet, length);
       }
       leds_.receive(packet, length);
       return;
@@ -698,25 +767,29 @@ void Device::receiveDisplayPacket(const uint8_t* packet, uint16_t length) {
       return;
     case detail::kPacketData:
       // Where the last piece, kept picture or painted rectangle went.
-      if (dataToLeds_) {
+      if (dataTo_ == kDataToLeds) {
         leds_.receive(packet, length);
-      } else if (screen) {
-        feed_.receive(packet, length);
+      } else if (dataTo_ >= 0) {
+        displays_[dataTo_]->feed_.receive(packet, length);
       }
       return;
     default:
       break;
   }
-  // The rest names a display: an LED matrix's goes to the LEDs, anything else
-  // to the display feed as before.
-  const bool matrix = length >= 2 && leds_.hasDisplay(packet[1]);
+  // The rest names a display: one of the device's own, or an LED matrix.
+  if (length < 2) {
+    return;
+  }
+  const uint8_t number = packet[1];
+  const bool matrix = leds_.hasDisplay(number);
+  const bool own = number < displayCount_;
   if (packet[0] == detail::kPacketPiece || packet[0] == detail::kPacketKeep || packet[0] == detail::kPacketPaint) {
-    dataToLeds_ = matrix;
+    dataTo_ = matrix ? kDataToLeds : own ? static_cast<int8_t>(number) : kDataNowhere;
   }
   if (matrix) {
     leds_.receive(packet, length);
-  } else if (screen) {
-    feed_.receive(packet, length);
+  } else if (own) {
+    displays_[number]->feed_.receive(packet, length);
   }
 }
 
@@ -780,12 +853,14 @@ void Device::reportOverSerial() {
   Serial.printf("free: internal %u B (largest %u), PSRAM %u B (largest %u)\n",
                 heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
-  static const char* const kPowerNames[] = {"awake", "display asleep", "computer asleep"};
-  Serial.printf("power: %s, %lu MHz\n", kPowerNames[static_cast<uint8_t>(power_)],
+  Serial.printf("power: %s, %lu MHz\n", power_ == Power::kSuspended ? "computer asleep" : "awake",
                 static_cast<unsigned long>(getCpuFrequencyMhz()));
-  if (display_ != nullptr) {
-    Serial.printf("display feed: %lu refused for memory, %lu dropped\n",
-                  static_cast<unsigned long>(feed_.refusedForMemory()), static_cast<unsigned long>(feed_.dropped()));
+  for (uint8_t i = 0; i < displayCount_; ++i) {
+    const Display& display = *displays_[i];
+    Serial.printf("display %u: %s, %lu pieces refused for memory, %lu dropped\n", i,
+                  !display.begun_ ? "not started" : display.asleep_ ? "asleep" : "awake",
+                  static_cast<unsigned long>(display.feed_.refusedForMemory()),
+                  static_cast<unsigned long>(display.feed_.dropped()));
   }
   leds_.reportOverSerial();
 }

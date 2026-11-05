@@ -2,6 +2,8 @@
 
 #include <math.h>
 
+#include "Display.h"
+
 namespace anydeck {
 namespace detail {
 
@@ -98,12 +100,12 @@ void DisplayFeed::receive(const uint8_t* packet, uint16_t length) {
       place(payload, payloadLength);
       break;
     case kRemove:
-      if (payloadLength >= 2 && payload[0] == 0) {
+      if (payloadLength >= 2) {
         remove(payload[1]);
       }
       break;
     case kClear:
-      if (payloadLength >= 1 && payload[0] == 0) {
+      if (payloadLength >= 1) {
         clear();
       }
       break;
@@ -111,7 +113,7 @@ void DisplayFeed::receive(const uint8_t* packet, uint16_t length) {
       show();
       break;
     case kBrightness:
-      if (payloadLength >= 2 && payload[0] == 0) {
+      if (payloadLength >= 2) {
         portENTER_CRITICAL(&lock_);
         brightnessPending_ = payload[1];
         portEXIT_CRITICAL(&lock_);
@@ -132,7 +134,7 @@ void DisplayFeed::receive(const uint8_t* packet, uint16_t length) {
 
 void DisplayFeed::beginPiece(const uint8_t* payload, uint16_t length) {
   dropIncoming();
-  if (length < 19 || payload[0] != 0) {
+  if (length < 19) {
     return;
   }
   const uint8_t id = payload[1];
@@ -154,7 +156,7 @@ void DisplayFeed::beginPiece(const uint8_t* payload, uint16_t length) {
 
 void DisplayFeed::beginKeep(const uint8_t* payload, uint16_t length) {
   dropIncoming();
-  if (length < 22 || payload[0] != 0) {
+  if (length < 22) {
     return;
   }
   if (!startIncoming(le16(payload + 9), le16(payload + 11), payload[13], le32(payload + 14), le32(payload + 18))) {
@@ -352,7 +354,7 @@ void DisplayFeed::dropIncoming() {
 // --- places and the rest (USB task) -------------------------------------------
 
 void DisplayFeed::place(const uint8_t* payload, uint16_t length) {
-  if (length < 18 || payload[0] != 0 || payload[1] >= kMaxPieces) {
+  if (length < 18 || payload[1] >= kMaxPieces) {
     return;
   }
   portENTER_CRITICAL(&lock_);
@@ -412,7 +414,7 @@ void DisplayFeed::clear() {
 // --- kept pictures (USB task) --------------------------------------------------
 
 void DisplayFeed::use(const uint8_t* payload, uint16_t length) {
-  if (length < 14 || payload[0] != 0 || payload[1] >= kMaxPieces) {
+  if (length < 14 || payload[1] >= kMaxPieces) {
     return;
   }
   portENTER_CRITICAL(&lock_);
@@ -456,7 +458,7 @@ void DisplayFeed::use(const uint8_t* payload, uint16_t length) {
 }
 
 void DisplayFeed::forget(const uint8_t* payload, uint16_t length) {
-  if (length < 9 || payload[0] != 0) {
+  if (length < 9) {
     return;
   }
   portENTER_CRITICAL(&lock_);
@@ -615,18 +617,17 @@ bool DisplayFeed::update() {
 }
 
 void DisplayFeed::push(int16_t left, int16_t top, int16_t right, int16_t bottom) {
-  // Row by row out of the frame buffer: a rectangle inside it is not
-  // contiguous. The buffer holds the pixel values themselves; the panel
-  // wants the high byte first, which is what swapping does.
-  TFT_eSPI& tft = display_->tft();
-  const bool swapped = tft.getSwapBytes();
-  tft.setSwapBytes(true);
-  tft.startWrite();
+  // One window on the panel, filled row by row out of the frame buffer: a
+  // rectangle inside it is not contiguous. The buffer holds the pixel values
+  // themselves, which LovyanGFX turns into what the panel wants.
+  lgfx::LGFX_Device& gfx = display_->gfx();
+  const int32_t width = right - left;
+  gfx.startWrite();
+  gfx.setAddrWindow(left, top, width, bottom - top);
   for (int16_t y = top; y < bottom; ++y) {
-    tft.pushImage(left, y, right - left, 1, frame_ + y * width_ + left);
+    gfx.writePixels(reinterpret_cast<const lgfx::rgb565_t*>(frame_ + y * width_ + left), width);
   }
-  tft.endWrite();
-  tft.setSwapBytes(swapped);
+  gfx.endWrite();
 }
 
 int16_t DisplayFeed::takeBrightness() {

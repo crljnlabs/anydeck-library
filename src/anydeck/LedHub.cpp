@@ -123,7 +123,18 @@ void LedHub::receive(const uint8_t* packet, uint16_t length) {
       }
       return;
     case kPacketOwnScreen:
-      // The LEDs are the device's again: dark.
+      // The LEDs are the device's again: dark. One matrix when the packet
+      // names it, otherwise all of them.
+      if (length >= 2 && packet[1] != kEveryDisplay) {
+        if (hasDisplay(packet[1])) {
+          const int8_t matrix = static_cast<int8_t>(packet[1] - firstDisplay_);
+          matrices_[matrix]->dark();
+          if (dataMatrix_ == matrix) {
+            dataMatrix_ = -1;
+          }
+        }
+        return;
+      }
       for (uint8_t i = 0; i < groupCount_; ++i) {
         groups_[i]->dark();
       }

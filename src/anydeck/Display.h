@@ -1,28 +1,63 @@
-// An SPI display through TFT_eSPI.
+// A colour display on SPI, through LovyanGFX.
 
 #pragma once
 
 #include <Arduino.h>
-#include <TFT_eSPI.h>
+
+#include <LovyanGFX.hpp>
+
+#include "DisplayFeed.h"
 
 namespace anydeck {
 
-// What the firmware knows about the panel at run time. The driver, the SPI
-// pins, the panel's size and the SPI speed are compile-time settings of
-// TFT_eSPI: build flags, see the README.
-struct DisplayConfig {
-  // TFT_eSPI's setRotation(): 0 and 2 portrait, 1 and 3 landscape. Reported to
-  // the PC as the rotation the firmware already applies.
-  uint8_t rotation = 0;
+class OwnScreen;
 
-  // The backlight's pin, driven with PWM so the PC can dim it. -1 when the
-  // backlight is wired to power and cannot be dimmed; anydeck then offers no
-  // brightness. Do not name this pin as TFT_BL in the build flags: TFT_eSPI
-  // would switch it with a plain digitalWrite and fight the PWM.
+// The controller on the display module - printed on the module, or in the
+// seller's description. Each keeps its usual settings; DisplayConfig can
+// change them where a module differs.
+enum class Panel : uint8_t {
+  kSt7789,   // 1.3" to 2" IPS: 240 x 240, 240 x 280, 240 x 320, 135 x 240, 170 x 320
+  kSt7735,   // 0.96" to 1.8": 80 x 160, 128 x 128, 128 x 160
+  kIli9341,  // 2.4" to 2.8": 240 x 320
+  kSt7796,   // 3.5" to 4": 320 x 480
+  kIli9488,  // 3.5": 320 x 480
+  kGc9a01,   // round, 1.28": 240 x 240
+};
+
+// The pins the module is wired to, by what the module calls them. A module's
+// SCL and SDA are SPI here, not I2C, whatever they are named.
+struct DisplayPins {
+  int8_t clock = -1;  // SCL, SCK or CLK
+  int8_t data = -1;   // SDA, MOSI or DIN
+  int8_t dc = -1;     // DC or RS
+  // CS. Displays on the same clock and data pins share them, each with its
+  // own CS. -1 when the module has none: it then needs pins of its own.
+  int8_t cs = -1;
+  int8_t reset = -1;  // RES or RST; -1 when tied to the board's reset
+};
+
+// What the firmware knows about the display. Everything is set here: the
+// library needs no build flags for it.
+struct DisplayConfig {
+  Panel panel = Panel::kSt7789;
+  // The panel's pixels unrotated, as the seller gives them - portrait for
+  // most. 0 takes the controller's full size.
+  uint16_t width = 0;
+  uint16_t height = 0;
+  DisplayPins pins;
+
+  // The backlight's pin (BLK, BL or LED), driven with PWM so the PC can dim
+  // it. -1 when the backlight is wired to power and cannot be dimmed; anydeck
+  // then offers no brightness.
   int8_t backlightPin = -1;
 
+  // 0 and 2 portrait, 1 and 3 landscape, each a quarter turn on from the one
+  // before. Reported to the PC as the rotation the firmware already applies.
+  uint8_t rotation = 0;
+
   // The rounding of the glass's corners, in pixels: the outermost pixels sit
-  // behind it. The PC keeps what matters out of there.
+  // behind it. The PC keeps what matters out of there. A round display's is
+  // half its width.
   uint8_t cornerRadius = 0;
 
   // The visible area in tenths of a millimetre, after the rotation. 0 is
@@ -40,30 +75,45 @@ struct DisplayConfig {
   uint8_t brightness = 220;
   uint16_t fadeInMs = 400;
 
-  // While the device shows its own screen, the display goes to sleep after
+  // While the display shows the device's own screen, it goes to sleep after
   // this long without a key, a turn or a picture from the PC; the next one
   // wakes it. 0 keeps it on. While the PC draws, the PC decides.
   uint32_t sleepAfterMs = 0;
 
   // The boot screen: anydeck's logo turning to face you and the name coming
-  // out, then a loading wheel until the PC's first picture.
+  // out, then a loading wheel until the PC's first picture. On one display
+  // only, the first that asks for it.
   bool bootScreen = true;
+
+  // --- only when a module differs from its kind -------------------------------
+  // The picture sits shifted, or a stripe of noise shows along an edge: where
+  // the panel starts in the controller's memory, unrotated. -1 centres it,
+  // which is right for nearly every module.
+  int16_t offsetX = -1;
+  int16_t offsetY = -1;
+  // Colours come out as their negative: 1 or 0 against what the kind usually
+  // needs. -1 keeps that.
+  int8_t inverted = -1;
+  // Red shows as blue and blue as red.
+  bool redBlueSwapped = false;
+  // The SPI clock. 40 MHz suits the short ribbons of these modules; a long
+  // cable may need less.
+  uint32_t spiHz = 40000000;
 };
 
 // Owns the panel, its orientation and its backlight, and hands out the
-// TFT_eSPI instance for drawing. What the PC sends is drawn by the library;
-// the device's own screen (OwnScreen) draws through tft().
+// LovyanGFX device for drawing. What the PC sends is drawn by the library;
+// the device's own screen (OwnScreen) draws through gfx().
 class Display {
  public:
-  explicit Display(const DisplayConfig& config) : config_(config) {}
+  explicit Display(const DisplayConfig& config);
 
   const DisplayConfig& config() const { return config_; }
 
-  // The panel as the firmware addresses it, after the rotation. TFT_WIDTH and
-  // TFT_HEIGHT describe the panel unrotated, so the odd rotations swap them.
-  // Known before begin(): the PC may ask before setup() ran.
-  int16_t width() const { return config_.rotation % 2 == 1 ? TFT_HEIGHT : TFT_WIDTH; }
-  int16_t height() const { return config_.rotation % 2 == 1 ? TFT_WIDTH : TFT_HEIGHT; }
+  // The panel as the firmware addresses it, after the rotation. Known before
+  // begin(): the PC may ask before setup() ran.
+  int16_t width() const { return config_.rotation % 2 == 1 ? panelHeight_ : panelWidth_; }
+  int16_t height() const { return config_.rotation % 2 == 1 ? panelWidth_ : panelHeight_; }
 
   bool dimmable() const { return config_.backlightPin >= 0; }
 
@@ -74,7 +124,9 @@ class Display {
   // Ramps the backlight to `target` over `durationMs`, blocking.
   void fadeBrightness(uint8_t target, uint16_t durationMs);
 
-  TFT_eSPI& tft() { return tft_; }
+  // For drawing. Colours are RGB565 as uint16_t: a uint32_t is taken as
+  // RGB888.
+  lgfx::LGFX_Device& gfx() { return gfx_; }
 
   // What the display draws now, mA: DisplayConfig::milliamps or the
   // estimate, at the brightness of the moment.
@@ -94,16 +146,31 @@ class Display {
  private:
   friend class Device;
 
-  void begin();
+  // Brings up the bus and the panel. False when it could not: no SPI bus
+  // left for its pins, or no memory for the panel's driver.
+  bool begin();
   // The panel's own sleep: its driver stops, its memory keeps the picture.
   void setPanelAwake(bool awake);
 
   DisplayConfig config_;
-  TFT_eSPI tft_;
+  uint16_t panelWidth_ = 0;
+  uint16_t panelHeight_ = 0;
+  lgfx::LGFX_Device gfx_;
+  lgfx::Bus_SPI bus_;
+  lgfx::Panel_Device* panel_ = nullptr;
   uint8_t brightness_ = 0;
   bool begun_ = false;
   bool panelAwake_ = true;
   uint32_t panelWokeMs_ = 0;
+
+  // --- the device's, one of each per display ----------------------------------
+  // What the PC sends to this display.
+  detail::DisplayFeed feed_;
+  OwnScreen* ownScreen_ = nullptr;
+  bool ownScreenChosen_ = false;  // by the sketch, nullptr included
+  bool ownScreenShown_ = false;   // neither the PC's picture nor the boot screen
+  uint8_t brightnessAwake_ = 0;   // what a wake restores
+  bool asleep_ = false;           // after sleepAfterMs on the own screen
 };
 
 }  // namespace anydeck

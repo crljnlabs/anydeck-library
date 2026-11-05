@@ -45,30 +45,30 @@ void StatusScreen::begin(Display& display) {
 }
 
 void StatusScreen::drawChrome() {
-  TFT_eSPI& tft = display_->tft();
-  tft.fillScreen(kColorBackground);
+  lgfx::LGFX_Device& gfx = display_->gfx();
+  gfx.fillScreen(kColorBackground);
 
   const int16_t left = display_->safeLeft();
   const int16_t right = display_->safeRight();
   const int16_t top = display_->safeTop();
 
-  tft.setTextDatum(ML_DATUM);
-  tft.setTextColor(kColorAccent, kColorBackground);
-  tft.drawString("ANYDECK", left, top + kHeaderHeight / 2, 4);
+  gfx.setTextDatum(lgfx::textdatum::middle_left);
+  gfx.setTextColor(kColorAccent, kColorBackground);
+  gfx.drawString("ANYDECK", left, top + kHeaderHeight / 2, &lgfx::fonts::Font4);
 
   // What the device is made of: keys, then encoders.
   char parts[16];
   snprintf(parts, sizeof(parts), "KEYPAD %u+%u", keys_, encoders_);
-  tft.setTextDatum(MR_DATUM);
-  tft.setTextColor(kColorMuted, kColorBackground);
-  tft.drawString(parts, right, top + kHeaderHeight / 2, 2);
+  gfx.setTextDatum(lgfx::textdatum::middle_right);
+  gfx.setTextColor(kColorMuted, kColorBackground);
+  gfx.drawString(parts, right, top + kHeaderHeight / 2, &lgfx::fonts::Font2);
 
   // Hairline under the header, inset like everything else.
-  tft.drawFastHLine(left, top + kHeaderHeight, right - left, kColorPanel);
+  gfx.drawFastHLine(left, top + kHeaderHeight, right - left, kColorPanel);
 }
 
 void StatusScreen::drawEncoder() {
-  TFT_eSPI& tft = display_->tft();
+  lgfx::LGFX_Device& gfx = display_->gfx();
 
   const int16_t left = display_->safeLeft();
   const int16_t width = display_->safeWidth();
@@ -76,30 +76,30 @@ void StatusScreen::drawEncoder() {
   const int16_t middle = top + kEncoderHeight / 2;
 
   const uint16_t frame = encoderHeld_ ? kColorAccent : kColorPanel;
-  tft.drawRoundRect(left, top, width, kEncoderHeight, 6, frame);
+  gfx.drawRoundRect(left, top, width, kEncoderHeight, 6, frame);
 
   // Clear the inside only, one pixel inside the border, so the frame survives.
-  tft.fillRect(left + 2, top + 2, width - 4, kEncoderHeight - 4, kColorBackground);
+  gfx.fillRect(left + 2, top + 2, width - 4, kEncoderHeight - 4, kColorBackground);
 
-  tft.setTextDatum(TL_DATUM);
-  tft.setTextColor(kColorMuted, kColorBackground);
-  tft.drawString("ENCODER", left + 12, top + 7, 2);
+  gfx.setTextDatum(lgfx::textdatum::top_left);
+  gfx.setTextColor(kColorMuted, kColorBackground);
+  gfx.drawString("ENCODER", left + 12, top + 7, &lgfx::fonts::Font2);
 
   // Font 7 is the seven-segment face: digits and '-' only, which is all a
   // signed counter needs.
   char buffer[12];
   snprintf(buffer, sizeof(buffer), "%ld", static_cast<long>(encoderPosition_));
-  tft.setTextDatum(MR_DATUM);
-  tft.setTextColor(kColorAccent, kColorBackground);
-  tft.drawString(buffer, left + width - 14, middle, 7);
+  gfx.setTextDatum(lgfx::textdatum::middle_right);
+  gfx.setTextColor(kColorAccent, kColorBackground);
+  gfx.drawString(buffer, left + width - 14, middle, &lgfx::fonts::Font7);
 
   // Direction marker: a triangle pointing the way the encoder last moved.
   const int16_t markerX = left + 26;
   const int16_t markerY = middle + 12;
   if (encoderDirection_ > 0) {
-    tft.fillTriangle(markerX - 8, markerY + 6, markerX + 8, markerY + 6, markerX, markerY - 8, kColorAccentWarm);
+    gfx.fillTriangle(markerX - 8, markerY + 6, markerX + 8, markerY + 6, markerX, markerY - 8, kColorAccentWarm);
   } else if (encoderDirection_ < 0) {
-    tft.fillTriangle(markerX - 8, markerY - 8, markerX + 8, markerY - 8, markerX, markerY + 6, kColorAccentWarm);
+    gfx.fillTriangle(markerX - 8, markerY - 8, markerX + 8, markerY - 8, markerX, markerY + 6, kColorAccentWarm);
   }
 
   drawnEncoderPosition_ = encoderPosition_;
@@ -119,7 +119,7 @@ void StatusScreen::drawKeyTiles(bool all) {
   if (keys_ == 0) {
     return;
   }
-  TFT_eSPI& tft = display_->tft();
+  lgfx::LGFX_Device& gfx = display_->gfx();
 
   const uint8_t columns = tileColumns(keys_);
   const uint8_t rows = tileRows(keys_);
@@ -143,10 +143,10 @@ void StatusScreen::drawKeyTiles(bool all) {
     const int16_t y = top + row * (tileHeight + kTileGap);
 
     const uint16_t fill = pressed ? kColorAccent : kColorPanel;
-    tft.fillRoundRect(x, y, tileWidth, tileHeight, 6, fill);
-    tft.setTextDatum(MC_DATUM);
-    tft.setTextColor(pressed ? kColorBackground : kColorMuted, fill);
-    tft.drawNumber(index + 1, x + tileWidth / 2, y + tileHeight / 2, 4);
+    gfx.fillRoundRect(x, y, tileWidth, tileHeight, 6, fill);
+    gfx.setTextDatum(lgfx::textdatum::middle_center);
+    gfx.setTextColor(pressed ? kColorBackground : kColorMuted, fill);
+    gfx.drawNumber(index + 1, x + tileWidth / 2, y + tileHeight / 2, &lgfx::fonts::Font4);
   }
 
   drawnKeyMask_ = keyMask_;

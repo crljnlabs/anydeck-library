@@ -55,8 +55,8 @@ struct Identity {
 // the Arduino core starts USB before setup() runs, and the PC reads what the
 // device is made of the moment it is plugged in. The order of the parts is
 // the order of the buttons anydeck sees: keys, encoders and toggle switches
-// each in the order given. LED groups, LED matrices and lamps are numbered in
-// the order given too, each kind on its own.
+// each in the order given. Displays, LED groups, LED matrices and lamps are
+// numbered in the order given too, each kind on its own.
 class Device : public USBHIDDevice {
  public:
   template <typename... Parts>
@@ -65,17 +65,21 @@ class Device : public USBHIDDevice {
     finish();
   }
 
-  // Call from setup(): brings up the display and the inputs, and restores
+  // Call from setup(): brings up the displays and the inputs, and restores
   // which buttons report at once.
   void begin();
   // Call from loop(), and keep the loop free of long waits: it reads the
   // inputs, reports them, and draws what the PC sent.
   void loop();
 
-  // What the display shows while the PC does not draw. The library's
-  // StatusScreen unless set; nullptr leaves the display dark. Call before
+  // What `display` shows while the PC does not draw on it. The first display
+  // shows the library's StatusScreen unless set, the others stay dark;
+  // nullptr leaves it dark. One screen object per display. Call before
   // begin().
-  void setOwnScreen(OwnScreen* screen) { ownScreen_ = screen; }
+  void setOwnScreen(Display& display, OwnScreen* screen) {
+    display.ownScreen_ = screen;
+    display.ownScreenChosen_ = true;
+  }
 
   // Once a serial monitor is open, and every 10 s while it is: why the chip
   // started, how much memory is free, what the display feed refused. On by
@@ -113,7 +117,7 @@ class Device : public USBHIDDevice {
   // Sends report 0x12 when what the LEDs draw changed.
   void reportPower();
 
-  // A packet of report 0x20, to the display, the LEDs, or both.
+  // A packet of report 0x20, to a display, the LEDs, or all of them.
   void receiveDisplayPacket(const uint8_t* packet, uint16_t length);
 
   uint16_t capabilities(uint8_t* buffer, uint16_t length) const;
@@ -122,16 +126,21 @@ class Device : public USBHIDDevice {
   void storeFastButtons(const uint8_t* mask);
   void reportOverSerial();
 
+  // What a display shows while the PC does not draw on it.
+  void showOwnScreen(Display& display);
+  // Brings up every display, draws its own screen or the boot screen, and
+  // fades them in together.
+  void beginDisplays();
+
   // --- sleep ------------------------------------------------------------------
-  // awake; the display asleep after sleepAfterMs on the own screen; or the
-  // whole device frugal while the computer has suspended the USB bus.
-  enum class Power : uint8_t { kAwake, kDisplayAsleep, kSuspended };
-  void updatePower(bool activity, bool ownScreenShown);
-  void applyPcBrightness();
-  void sleepDisplay();
+  // Awake - each display going to sleep on its own after its sleepAfterMs on
+  // the own screen - or the whole device frugal while the computer has
+  // suspended the USB bus.
+  enum class Power : uint8_t { kAwake, kSuspended };
+  void updatePower(bool activity);
+  void applyPcBrightness(Display& display);
   // What the displays draw now, mA: less for the LEDs.
   uint32_t displayMilliamps() const;
-  void wakeDisplay();
 
   // --- the boot screen -------------------------------------------------------
   void updateBoot();
@@ -143,7 +152,8 @@ class Device : public USBHIDDevice {
   RotaryEncoder* encoders_[kMaxEncoders] = {};
   ToggleSwitch* toggles_[kMaxToggles] = {};
   detail::AnalogInput* analogs_[kMaxAnalogs] = {};
-  Display* display_ = nullptr;
+  Display* displays_[kMaxDisplays] = {};
+  uint8_t displayCount_ = 0;
   detail::Layout layout_;
   // Parts beyond the limits, named in the serial log at begin().
   uint8_t leftOut_ = 0;
@@ -152,14 +162,15 @@ class Device : public USBHIDDevice {
   uint16_t descriptorLength_ = 0;
 
   USBHID hid_;
-  detail::DisplayFeed feed_;
   detail::LedHub leds_;
-  // USB task only: data packets go to the LEDs' matrix, after a paint there.
-  bool dataToLeds_ = false;
+  // USB task only: where data packets go - the display the last piece or
+  // kept picture went to, the LEDs after a paint on a matrix, or nowhere.
+  static constexpr int8_t kDataToLeds = -2;
+  static constexpr int8_t kDataNowhere = -1;
+  int8_t dataTo_ = kDataNowhere;
   // USB task only: the page of the capability report the PC asks for next.
   uint8_t capabilityPage_ = 0;
   StatusScreen statusScreen_{0, 0};
-  OwnScreen* ownScreen_ = &statusScreen_;
   bool serialReport_ = true;
 
   // --- report 0x01 (main loop) ----------------------------------------------
@@ -181,11 +192,11 @@ class Device : public USBHIDDevice {
 
   Power power_ = Power::kAwake;
   uint32_t lastActivityMs_ = 0;
-  uint8_t brightnessAwake_ = 0;  // what a wake restores
   uint32_t cpuMhzAwake_ = 240;
 
   detail::Boot* boot_ = nullptr;  // set by add(Display&)
-  bool booting_ = false;
+  Display* bootDisplay_ = nullptr;  // while the boot screen is on it
+
 };
 
 }  // namespace anydeck

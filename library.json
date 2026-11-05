@@ -1,7 +1,7 @@
 {
   "name": "anydeck",
-  "version": "0.4.0",
-  "description": "Build a USB keypad, knob box, screen or LED device that anydeck understands by naming its parts: keys, rotary encoders, a display, LED rings, strips, matrices and lamps. The library speaks anydeck's device contract.",
+  "version": "0.5.0",
+  "description": "Build a USB keypad, knob box, screen or LED device that anydeck understands by naming its parts: keys, rotary encoders, displays, LED rings, strips, matrices and lamps. The library speaks anydeck's device contract.",
   "keywords": "anydeck, hid, usb, keypad, macropad, rotary encoder, display, ws2812, max7219, led matrix, esp32-s3",
   "repository": {
     "type": "git",
@@ -19,9 +19,9 @@
   "headers": "Anydeck.h",
   "dependencies": [
     {
-      "owner": "bodmer",
-      "name": "TFT_eSPI",
-      "version": "^2.5.43"
+      "owner": "lovyan03",
+      "name": "LovyanGFX",
+      "version": "^1.2.36"
     }
   ],
   "export": {

@@ -28,7 +28,6 @@ constexpr uint32_t kFrameMs = 33;
 
 // The logo sits this much above the middle, to leave room for the wheel.
 constexpr int16_t kLift = 14;
-constexpr int16_t kWheelRadius = 10;
 constexpr int16_t kWheelThickness = 3;
 constexpr int16_t kWheelGap = 14;
 constexpr uint16_t kWheelTrack = 0x2945;   // a dim grey on the ground
@@ -106,7 +105,7 @@ bool BootScreen::begin(Display& display) {
     end();
     return false;
   }
-  display.tft().fillScreen(boot_art::kGround);
+  display.gfx().fillScreen(boot_art::kGround);
   started_ = false;
   shownKey_ = nullptr;
   return true;
@@ -155,11 +154,7 @@ void BootScreen::update() {
 
   if (key != shownKey_ || wordColumns != shownWord_ || aside != shownAside_ || opacity != shownOpacity_) {
     compose(*key, wordColumns, opacity, aside);
-    TFT_eSPI& tft = display_->tft();
-    const bool swapped = tft.getSwapBytes();
-    tft.setSwapBytes(true);
-    tft.pushImage(left_, top_, width_, height_, buffer_);
-    tft.setSwapBytes(swapped);
+    display_->gfx().pushImage(left_, top_, width_, height_, reinterpret_cast<const lgfx::rgb565_t*>(buffer_));
     shownKey_ = key;
     shownWord_ = wordColumns;
     shownAside_ = aside;
@@ -218,19 +213,42 @@ void BootScreen::compose(const Image& key, int16_t wordColumns, uint8_t opacity,
 }
 
 void BootScreen::drawWheel(uint32_t at) {
-  // Fades in under the name, then turns: a quarter of orange on a dim ring.
+  // Fades in under the name, then turns: a quarter of orange on a dim ring,
+  // its edges smoothed, put together in a buffer and pushed in one go.
   const uint32_t since = at - kSettleMs;
   const uint32_t fade = since >= kWheelFade ? 255 : since * 255 / kWheelFade;
   const uint16_t track = blend(kWheelTrack, boot_art::kGround, fade);
   const uint16_t arc = blend(kWheelArc, boot_art::kGround, fade);
-  const uint32_t start = (since % kWheelTurnMs) * 360 / kWheelTurnMs;
-  const uint32_t end = (start + 90) % 360;
+  // Degrees, 0 pointing right and growing clockwise.
+  const float start = static_cast<float>(since % kWheelTurnMs) * 360 / kWheelTurnMs;
 
-  TFT_eSPI& tft = display_->tft();
-  const int16_t r = kWheelRadius;
-  const int16_t ir = kWheelRadius - kWheelThickness;
-  tft.drawSmoothArc(wheelX_, wheelY_, r, ir, end, start, track, boot_art::kGround);
-  tft.drawSmoothArc(wheelX_, wheelY_, r, ir, start, end, arc, boot_art::kGround);
+  constexpr float kOuter = kWheelRadius;
+  constexpr float kInner = kWheelRadius - kWheelThickness;
+  constexpr float kCentre = kWheelBox / 2.0f;
+  constexpr float kRadians = 3.14159265f / 180;
+  for (int16_t y = 0; y < kWheelBox; ++y) {
+    for (int16_t x = 0; x < kWheelBox; ++x) {
+      const float dx = x + 0.5f - kCentre;
+      const float dy = y + 0.5f - kCentre;
+      const float d = sqrtf(dx * dx + dy * dy);
+      // How much of the pixel the ring covers, across its width.
+      const float ring = min(constrain(kOuter - d + 0.5f, 0.0f, 1.0f), constrain(d - kInner + 0.5f, 0.0f, 1.0f));
+      uint16_t& pixel = wheel_[y * kWheelBox + x];
+      if (ring <= 0) {
+        pixel = boot_art::kGround;
+        continue;
+      }
+      // How far inside the arc, in pixels along the ring: negative outside.
+      float angle = atan2f(dy, dx) / kRadians - start;
+      angle -= 360 * floorf(angle / 360);
+      const float inside = angle < 90 ? min(angle, 90 - angle) : -min(angle - 90, 360 - angle);
+      const float onArc = constrain(0.5f + inside * kRadians * d, 0.0f, 1.0f);
+      const uint16_t colour = blend(arc, track, static_cast<uint32_t>(onArc * 255 + 0.5f));
+      pixel = blend(colour, boot_art::kGround, static_cast<uint32_t>(ring * 255 + 0.5f));
+    }
+  }
+  display_->gfx().pushImage(wheelX_ - kWheelBox / 2, wheelY_ - kWheelBox / 2, kWheelBox, kWheelBox,
+                            reinterpret_cast<const lgfx::rgb565_t*>(wheel_));
 }
 
 }  // namespace detail

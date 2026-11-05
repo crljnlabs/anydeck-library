@@ -33,11 +33,11 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
   analog values, sent when something changes, and answered when the PC asks
   where everything stands.
 - **The capability report `0x10`:** what the descriptor cannot say - the
-  display, its size, rotation, corners and whether it dims.
+  displays, their size, rotation, corners and whether they dim.
 - **Fast buttons, report `0x11`:** the PC picks, button by button, between
   normal debouncing and reporting the first edge at once. The device keeps the
   setting in flash.
-- **The display, report `0x20`:** the PC sends pictures in pieces; the
+- **The displays, report `0x20`:** the PC sends pictures in pieces; the
   library assembles them, lays them over each other with their opacity and
   the share shown, and pushes what changed to the panel on "show". Brightness
   and "own screen" too. Photos come packed as QOI565 (about half the bytes),
@@ -46,14 +46,14 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 - **A boot screen:** anydeck's web intro - the cap settling onto the stem,
   the key turning to face you, the name coming out - then a loading wheel
   until the PC's first picture.
-- **The own screen:** until the PC draws, and whenever it hands the display
+- **The own screen:** until the PC draws, and whenever it hands a display
   back, the device shows a status screen of its own - or one you write.
-- **Sleep:** the display goes dark after a while on the own screen, and the
+- **Sleep:** a display goes dark after a while on the own screen, and the
   whole device turns frugal while the computer sleeps - woken by the computer,
   or waking it with a key.
 - **LEDs, report 0x20 and output reports:** rings and strips the PC lights
   LED by LED, LED matrices it paints like a display, and single lamps it
-  switches or dims. Shown on "show" together with the display.
+  switches or dims. Shown on "show" together with the displays.
 - **Power for the LEDs, report 0x12:** the library estimates what the LEDs
   draw, measures it where it can, dims every LED evenly when that is more
   than the power source allows, and tells anydeck.
@@ -66,7 +66,7 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 |---|---|---|
 | `anydeck::Key(pin)` | a button that comes back up | tested |
 | `anydeck::RotaryEncoder(pinA, pinB, pinButton)` | quadrature encoder, push button optional (`RotaryEncoder::kNoButton`) | tested |
-| `anydeck::Display(config)` | SPI display through TFT_eSPI | tested with an ST7789 |
+| `anydeck::Display(config)` | an SPI display: ST7789, ST7735, ILI9341, ST7796, ILI9488, GC9A01 | tested with an ST7789 |
 | `anydeck::ToggleSwitch(pin)` | a switch that stays where it was put | **untested** |
 | `anydeck::Potentiometer(pin)` | rotary potentiometer on an ADC pin, absolute dial | **untested** |
 | `anydeck::Fader(pin)` | slide potentiometer on an ADC pin, absolute slider | **untested** |
@@ -109,27 +109,58 @@ constructor, not into `setup()`: the Arduino core starts USB before `setup()`
 runs, and the PC reads what the device is made of the moment it is plugged in.
 
 One device takes up to 32 keys, 4 encoders, 16 toggle switches, 8
-potentiometers and faders together, one display, 8 LED groups, 4 LED
+potentiometers and faders together, 4 displays, 8 LED groups, 4 LED
 matrices, 8 lamps and one power source. More are left out, and the serial log
-says so. LED groups, matrices and lamps are numbered in the order given, each
-kind on its own; anydeck names them after that number, so keep the order.
+says so. Displays, LED groups, matrices and lamps are numbered in the order
+given, each kind on its own; anydeck names them after that number, so keep the
+order.
 
-## The display
+## Displays
 
-TFT_eSPI is configured at compile time only, so the panel's **driver, SPI
-pins, size and SPI speed are build flags** (below). What can change at run time
-goes into the code:
+Up to four, different ones too, each set up in the code like every other
+part - the controller on the module, its size as sold, and the pins as
+printed on it:
 
 ```cpp
 anydeck::Display screen({
-    .rotation = 3,               // TFT_eSPI's setRotation()
+    .panel = anydeck::Panel::kSt7789,
+    .width = 240,                // the panel unrotated, as sold
+    .height = 280,
+    .pins = {.clock = 43, .data = 44, .dc = 2, .cs = 3, .reset = 1},
     .backlightPin = 4,           // PWM, so the PC can dim it; -1 if it cannot
+    .rotation = 3,               // a quarter turn each: 1 and 3 are landscape
     .cornerRadius = 43,          // the glass's rounded corners, in pixels
     .physicalWidthTenthMm = 326, // the visible area after rotation, 0 = unknown
     .physicalHeightTenthMm = 279,
     .brightness = 220,           // faded in to at the start
     .fadeInMs = 400,
 });
+```
+
+The library drives them through [LovyanGFX](https://github.com/lovyan03/LovyanGFX),
+which PlatformIO fetches with it.
+
+| `Panel::` | modules | |
+|---|---|---|
+| `kSt7789` | 1.3" to 2" IPS: 240 x 240, 240 x 280, 240 x 320, 135 x 240, 170 x 320 | tested, 240 x 280 |
+| `kSt7735` | 0.96" to 1.8": 80 x 160, 128 x 128, 128 x 160 | **untested** |
+| `kIli9341` | 2.4" to 2.8": 240 x 320 | **untested** |
+| `kSt7796` | 3.5" to 4": 320 x 480 | **untested** |
+| `kIli9488` | 3.5": 320 x 480 | **untested** |
+| `kGc9a01` | round 1.28": 240 x 240 | **untested** |
+
+A module's SCL and SDA are SPI despite their names: `clock` and `data`.
+Displays on the same `clock` and `data` share them as one bus, each with its
+own `cs`; on other pins a display gets a bus of its own - an ESP32-S3 has two.
+`.width` and `.height` left out take the controller's full size.
+
+When a module differs from its kind:
+
+```cpp
+    .offsetX = 0, .offsetY = 20,  // the picture shifted, or noise along an edge; -1 centres
+    .inverted = 0,                // colours as their negative: 1 or 0, -1 the kind's usual
+    .redBlueSwapped = true,       // red shows as blue
+    .spiHz = 27000000,            // a long cable: slower than 40 MHz
 ```
 
 Two more settings, both optional:
@@ -139,42 +170,50 @@ Two more settings, both optional:
     .bootScreen = false,            // straight to the own screen
 ```
 
-The display needs memory for one frame (width x height x 2 bytes) plus the
+Displays are numbered in the order given, from 0; LED matrices come after
+them. anydeck draws on each on its own, dims each on its own and can hand
+each back on its own.
+
+Each display needs memory for one frame (width x height x 2 bytes) plus the
 pieces the PC sends - PSRAM, which the library uses first. Without it the PC
-cannot draw, and the serial log says so. Half the PSRAM, at most 1 MB, it
-offers the PC for keeping pictures.
+cannot draw on it, and the serial log says so. Half the PSRAM, at most 1 MB,
+it offers the PC for keeping pictures, shared out evenly between the displays.
 
 ### Your own screen
 
-The library's `StatusScreen` shows the keys held and the first encoder's
-position. To show something else, derive from `anydeck::OwnScreen`:
+The first display shows the library's `StatusScreen` - the keys held and the
+first encoder's position - the others stay dark. To show something else,
+derive from `anydeck::OwnScreen` and draw through LovyanGFX:
 
 ```cpp
 class Logo : public anydeck::OwnScreen {
  public:
   void begin(anydeck::Display& display) override {
-    display.tft().fillScreen(TFT_BLACK);
-    display.tft().drawString("hello", display.safeLeft(), display.safeTop(), 4);
+    auto& gfx = display.gfx();
+    gfx.fillScreen(static_cast<uint16_t>(0));
+    gfx.drawString("hello", display.safeLeft(), display.safeTop(), &lgfx::fonts::Font4);
   }
 };
 Logo logo;
 
 void setup() {
-  device.setOwnScreen(&logo);  // nullptr: dark
+  device.setOwnScreen(screen, &logo);  // nullptr: dark
   device.begin();
 }
 ```
 
-`update()` is called on every loop pass while it is shown, and `onKey`,
-`onEncoderTurn` and `onEncoderButton` whenever something happens.
+One screen object per display. `update()` is called on every loop pass while
+it is shown, and `onKey`, `onEncoderTurn` and `onEncoderButton` whenever
+something happens. Colours are RGB565 as `uint16_t`: LovyanGFX takes a
+`uint32_t` as RGB888.
 
 ### The boot screen
 
-Plays at the start: the logo fades in, the cap settles onto the stem and the
+Plays at the start, on the first display that does not turn it off: the logo fades in, the cap settles onto the stem and the
 key turns to face you, then the name comes out from behind it - the timing
 of anydeck's web intro, centred instead of travelling into a corner. A
 loading wheel turns below until the PC's first picture, which then appears
-whole. Without a computer, or when nothing comes within 8 seconds (anydeck
+whole - on every display at once. Without a computer, or when nothing comes within 8 seconds (anydeck
 is not running), the own screen follows. Inputs and USB keep running while
 it plays.
 
@@ -327,7 +366,7 @@ draw more than the limit. After a brownout the device says so in report
 
 | | when | what happens | what wakes it |
 |---|---|---|---|
-| display asleep | the own screen has been shown `sleepAfterMs` without input | light and panel off, the picture kept | a key, a turn, the PC drawing |
+| display asleep | the display has shown its own screen `sleepAfterMs` without input - each display on its own | light and panel off, the picture kept | a key, a turn, the PC drawing on it |
 | computer asleep | the computer suspends USB - it sleeps | light and panel off, processor at 80 MHz, inputs looked at every 10 ms | the computer waking; a key or a turn wakes the computer, with `canWakeComputer` |
 
 - While the PC draws, the PC decides: brightness 0 turns light and panel off,
@@ -347,7 +386,7 @@ that means pioarduino's platform: PlatformIO's own stops at core 2.0.17,
 whose USB driver drops the device off the bus when reports go out while
 display packets come in.
 
-A `platformio.ini` for an ESP32-S3 Super Mini with an ST7789 panel:
+A `platformio.ini` for an ESP32-S3 Super Mini - displays need nothing in it:
 
 ```ini
 [env:mydevice]
@@ -369,26 +408,6 @@ build_flags =
 	-D BOARD_HAS_PSRAM
 	; core 3's USB library includes FS.h, and PlatformIO does not hand it the path
 	-I ${platformio.packages_dir}/framework-arduinoespressif32/libraries/FS/src
-	; --- TFT_eSPI: only with a display ---
-	-D USER_SETUP_LOADED=1
-	-D USE_HSPI_PORT=1          ; required on the ESP32-S3, or tft.init() crashes
-	-D ST7789_DRIVER=1
-	-D TFT_WIDTH=240            ; the panel unrotated
-	-D TFT_HEIGHT=280
-	-D TFT_MOSI=44
-	-D TFT_SCLK=43
-	-D TFT_CS=3
-	-D TFT_DC=2
-	-D TFT_RST=1
-	-D LOAD_GLCD=1
-	-D LOAD_FONT2=1
-	-D LOAD_FONT4=1
-	-D LOAD_FONT6=1
-	-D LOAD_FONT7=1
-	-D LOAD_GFXFF=1
-	-D SMOOTH_FONT=1
-	-D SPI_FREQUENCY=40000000
-	-D DISABLE_ALL_LIBRARY_WARNINGS=1
 
 lib_deps =
 	https://github.com/crljnlabs/anydeck-library.git
@@ -398,11 +417,6 @@ monitor_dtr = 1   ; TinyUSB's serial port sends nothing until DTR is set
 
 Board flags such as flash size and PSRAM type depend on the module; the
 `keyboard` repository's `platformio.ini` explains each one for the Super Mini.
-Do not define `TFT_BL`: the library dims the backlight itself.
-
-Without a display, leave out the TFT_eSPI block. TFT_eSPI is still compiled -
-the library depends on it - and warns that `TOUCH_CS` is not defined, which is
-harmless; `-D DISABLE_ALL_LIBRARY_WARNINGS=1` silences it.
 
 Next to a checkout instead of from git: `lib_deps = symlink://../anydeck-library`.
 
@@ -410,6 +424,7 @@ Next to a checkout instead of from git: `lib_deps = symlink://../anydeck-library
 
 - `examples/Keypad`: the crljn keypad - six keys, an encoder, a display.
 - `examples/Knobs`: two keys and two encoders, no display.
+- `examples/TwoDisplays`: an ST7789 and a round GC9A01 on one bus, three keys.
 - `examples/Leds`: a bare ESP32-S3 with a ring, a strip, a MAX7219 matrix and
   an RGB LED.
 

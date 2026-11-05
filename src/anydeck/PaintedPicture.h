@@ -32,6 +32,8 @@ constexpr uint8_t kPacketData = 0x02;
 constexpr uint8_t kPacketShow = 0x03;
 constexpr uint8_t kPacketBrightness = 0x04;
 constexpr uint8_t kPacketOwnScreen = 0x05;
+// "Own screen" for every display and every LED, in place of a display number.
+constexpr uint8_t kEveryDisplay = 0xFF;
 constexpr uint8_t kPacketClear = 0x06;
 constexpr uint8_t kPacketPiece = 0x07;
 constexpr uint8_t kPacketKeep = 0x0A;
