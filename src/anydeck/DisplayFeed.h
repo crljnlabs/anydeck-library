@@ -11,7 +11,8 @@
 //   0x02 data        number within the piece (2), then up to 60 bytes
 //   0x03 show        what changed since the last show appears at once
 //   0x04 brightness  display (1), 0..255
-//   0x05 own screen  the device goes back to drawing its own screen
+//   0x05 own screen  display (1): it goes back to the device's own screen;
+//                    0xFF: every display does, and the LEDs
 //   0x06 clear       display (1): every piece gone
 //   0x07 piece       display, id (1 each), x, y (2 each, signed), width, height
 //                    (2 each), form (1), length of the colours, length of the
@@ -49,7 +50,8 @@
 //   4 from the top     5 clockwise from `start` over `sweep` degrees, around
 //                      the centre (0° points right, angles grow clockwise)
 //
-// Packets arrive on the USB task. Pieces are only decoded into PSRAM there -
+// Each display has a feed of its own; the device hands it the packets that
+// name it, and the data after them. Packets arrive on the USB task. Pieces are only decoded into PSRAM there -
 // drawing over SPI would hold up USB - and the main loop puts together what
 // changed and pushes it to the panel when a "show" came in.
 
@@ -59,49 +61,30 @@
 
 #include <atomic>
 
-#include "Display.h"
+#include "Feed.h"
 #include "Qoi565.h"
 
 namespace anydeck {
 namespace detail {
 
-class DisplayFeed {
+class DisplayFeed final : public Feed {
  public:
-
-  // Allocates the frame buffer. False if there is no memory for it; the feed
-  // then ignores everything and the device's own screen stays.
-  bool begin(Display& display);
-
-  // From the USB task: one report 0x20 without its id.
-  void receive(const uint8_t* packet, uint16_t length);
-
-  // From the main loop: puts together and pushes what a "show" asked for and
-  // frees what was replaced. True while the PC's picture is on the panel - the
-  // own screen must not draw then.
-  bool update();
-
-  // From the main loop: the brightness the PC asked for since the last call,
-  // or -1. The device applies it: asleep, it keeps it for the wake.
-  int16_t takeBrightness();
-
-  // While held, pictures are put together but not pushed - the boot screen is
-  // on the panel. Released, the whole of the last picture goes out at once.
-  void setHeld(bool held) { held_ = held; }
-  // A "show" has come since the start, held or not.
-  bool hasPicture() const { return everShown_; }
-
-  // From the main loop: the PC asked for the device's own screen back, once.
-  bool takeOwnScreenRequest();
+  // Feed: the frame buffer is allocated in begin(); update() puts together
+  // what a "show" asked for, pushes it, and frees what was replaced.
+  bool begin(Display& display) override;
+  void receive(const uint8_t* packet, uint16_t length) override;
+  bool update() override;
+  int16_t takeBrightness() override;
+  void setHeld(bool held) override { held_ = held; }
+  bool hasPicture() const override { return everShown_; }
+  bool takeOwnScreenRequest() override;
+  uint32_t refusedForMemory() const override { return refusedForMemory_; }
+  uint32_t dropped() const override { return dropped_; }
 
   static constexpr uint8_t kMaxPieces = 64;
   // Pictures kept at most - the PC keeps none under 4 KB, so the room the
   // capability report gives (1 MB) holds no more than this.
   static constexpr uint16_t kMaxKept = 256;
-
-  // For the serial report: pieces refused for want of memory, and dropped
-  // because a packet was missing or the data ran out.
-  uint32_t refusedForMemory() const { return refusedForMemory_; }
-  uint32_t dropped() const { return dropped_; }
 
  private:
   struct Piece {

@@ -17,6 +17,7 @@ constexpr uint8_t kMaxKeys = 32;
 constexpr uint8_t kMaxEncoders = 4;
 constexpr uint8_t kMaxToggles = 16;
 constexpr uint8_t kMaxAnalogs = 8;
+constexpr uint8_t kMaxDisplays = 4;
 // Lamps the PC writes as output reports of their own (Lamp, RgbLamp).
 constexpr uint8_t kMaxLamps = 8;
 constexpr uint8_t kMaxButtons = kMaxKeys + kMaxEncoders + kMaxToggles;

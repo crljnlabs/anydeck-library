@@ -1,8 +1,5 @@
 // The crljn keypad: six keys, a rotary encoder with a push button and a 1.69"
 // ST7789 display (240 x 280) on an ESP32-S3 Super Mini.
-//
-// The display's driver and SPI pins are TFT_eSPI build flags; examples/
-// platformio.ini has the ones for this panel. Everything else is here.
 
 #include <Anydeck.h>
 
@@ -18,9 +15,14 @@ anydeck::Key key6(8);
 // A, B, push button. Turns the wrong way? Swap the first two.
 anydeck::RotaryEncoder knob(12, 13, 11);
 
+// The module's pins as printed on it: SCL, SDA, DC, CS, RES, BLK.
 anydeck::Display screen({
-    .rotation = 3,                 // landscape: 280 x 240
+    .panel = anydeck::Panel::kSt7789,
+    .width = 240,                  // as sold, portrait
+    .height = 280,
+    .pins = {.clock = 43, .data = 44, .dc = 2, .cs = 3, .reset = 1},
     .backlightPin = 4,             // dimmable by the PC
+    .rotation = 3,                 // landscape: 280 x 240
     .cornerRadius = 43,            // the glass's rounded corners
     .physicalWidthTenthMm = 326,   // 32.6 mm
     .physicalHeightTenthMm = 279,  // 27.9 mm

@@ -52,6 +52,9 @@ class BootScreen final : public Boot {
 
  private:
   static constexpr uint32_t kSettleMs = 3280;
+  // The loading wheel, and the square it is put together in.
+  static constexpr int16_t kWheelRadius = 10;
+  static constexpr int16_t kWheelBox = 2 * kWheelRadius + 2;
 
   void compose(const boot_art::Image& key, int16_t wordColumns, uint8_t opacity, int16_t aside);
   void drawWheel(uint32_t at);
@@ -63,8 +66,9 @@ class BootScreen final : public Boot {
   // The key's box with the word still in, and where the key steps to.
   int16_t keyX_ = 0, keyY_ = 0;
   int16_t asideFinal_ = 0;
-  // The wheel's centre.
+  // The wheel's centre, and its square.
   int16_t wheelX_ = 0, wheelY_ = 0;
+  uint16_t wheel_[kWheelBox * kWheelBox] = {};
 
   bool started_ = false;
   uint32_t startMs_ = 0;
