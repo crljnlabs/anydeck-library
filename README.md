@@ -66,7 +66,7 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 |---|---|---|
 | `anydeck::Key(pin)` | a button that comes back up | tested |
 | `anydeck::RotaryEncoder(pinA, pinB, pinButton)` | quadrature encoder, push button optional (`RotaryEncoder::kNoButton`) | tested |
-| `anydeck::Display(config)` | an SPI display: ST7789, ST7735, ILI9341, ST7796, ILI9488, GC9A01 | tested with an ST7789 |
+| `anydeck::Display(config)` | a colour display on SPI - ST7789, ST7735, ILI9341, ST7796, ILI9488, GC9A01 - or an OLED, SSD1306 or SH1106, on I2C or SPI | tested with an ST7789 |
 | `anydeck::ToggleSwitch(pin)` | a switch that stays where it was put | **untested** |
 | `anydeck::Potentiometer(pin)` | rotary potentiometer on an ADC pin, absolute dial | **untested** |
 | `anydeck::Fader(pin)` | slide potentiometer on an ADC pin, absolute slider | **untested** |
@@ -148,20 +148,13 @@ which PlatformIO fetches with it.
 | `kSt7796` | 3.5" to 4": 320 x 480 | **untested** |
 | `kIli9488` | 3.5": 320 x 480 | **untested** |
 | `kGc9a01` | round 1.28": 240 x 240 | **untested** |
+| `kSsd1306` | OLED 0.91" and 0.96": 128 x 32, 128 x 64 | **untested** |
+| `kSh1106` | OLED 1.3": 128 x 64 | **untested** |
 
-A module's SCL and SDA are SPI despite their names: `clock` and `data`.
+A colour module's SCL and SDA are SPI despite their names: `clock` and `data`.
 Displays on the same `clock` and `data` share them as one bus, each with its
 own `cs`; on other pins a display gets a bus of its own - an ESP32-S3 has two.
 `.width` and `.height` left out take the controller's full size.
-
-When a module differs from its kind:
-
-```cpp
-    .offsetX = 0, .offsetY = 20,  // the picture shifted, or noise along an edge; -1 centres
-    .inverted = 0,                // colours as their negative: 1 or 0, -1 the kind's usual
-    .redBlueSwapped = true,       // red shows as blue
-    .spiHz = 27000000,            // a long cable: slower than 40 MHz
-```
 
 Two more settings, both optional:
 
@@ -174,15 +167,48 @@ Displays are numbered in the order given, from 0; LED matrices come after
 them. anydeck draws on each on its own, dims each on its own and can hand
 each back on its own.
 
-Each display needs memory for one frame (width x height x 2 bytes) plus the
-pieces the PC sends - PSRAM, which the library uses first. Without it the PC
-cannot draw on it, and the serial log says so. Half the PSRAM, at most 1 MB,
-it offers the PC for keeping pictures, shared out evenly between the displays.
+A colour display needs memory for one frame (width x height x 2 bytes) plus
+the pieces the PC sends - PSRAM, which the library uses first. Without it the
+PC cannot draw on it, and the serial log says so. Half the PSRAM, at most
+1 MB, it offers the PC for keeping pictures, shared out evenly between the
+colour displays.
+
+### OLEDs
+
+An OLED's pixels are on or off. anydeck paints it finished pictures in one
+bit - it dithers or thresholds grey itself - and dims it; the module has no
+backlight pin. With four pins it is on I2C: `clock` is SCL, `data` SDA, and
+no `dc`. The library finds its address, 0x3C or 0x3D (`.i2cAddress` names
+it). A seven-pin module with DC is on SPI like a colour display.
+
+```cpp
+anydeck::Display oled({
+    .panel = anydeck::Panel::kSsd1306,
+    .width = 128,
+    .height = 64,
+    .pins = {.clock = 9, .data = 8},  // SCL, SDA
+    .lightColour = 0xFFFF,            // the colour it lights in: white; blue 0x041F
+});
+```
+
+Upside down: `.rotation = 2`. Two OLEDs on the same two pins need different
+addresses. The library takes I2C port 1 for them, so `Wire` on port 0 stays
+free - for an INA219, say, on pins of its own. An OLED gets no status screen
+and no boot screen: both are made for a colour display.
+
+### When a module differs from its kind
+
+```cpp
+    .offsetX = 0, .offsetY = 20,  // the picture shifted, or noise along an edge; -1 centres
+    .inverted = 0,                // colours as their negative: 1 or 0, -1 the kind's usual
+    .redBlueSwapped = true,       // red shows as blue
+    .spiHz = 27000000,            // a long cable: slower than 40 MHz
+```
 
 ### Your own screen
 
-The first display shows the library's `StatusScreen` - the keys held and the
-first encoder's position - the others stay dark. To show something else,
+The first colour display shows the library's `StatusScreen` - the keys held
+and the first encoder's position - the others stay dark. To show something else,
 derive from `anydeck::OwnScreen` and draw through LovyanGFX:
 
 ```cpp
@@ -209,7 +235,7 @@ something happens. Colours are RGB565 as `uint16_t`: LovyanGFX takes a
 
 ### The boot screen
 
-Plays at the start, on the first display that does not turn it off: the logo fades in, the cap settles onto the stem and the
+Plays at the start, on the first colour display that does not turn it off: the logo fades in, the cap settles onto the stem and the
 key turns to face you, then the name comes out from behind it - the timing
 of anydeck's web intro, centred instead of travelling into a corner. A
 loading wheel turns below until the PC's first picture, which then appears
@@ -425,6 +451,7 @@ Next to a checkout instead of from git: `lib_deps = symlink://../anydeck-library
 - `examples/Keypad`: the crljn keypad - six keys, an encoder, a display.
 - `examples/Knobs`: two keys and two encoders, no display.
 - `examples/TwoDisplays`: an ST7789 and a round GC9A01 on one bus, three keys.
+- `examples/Oled`: a 0.96" SSD1306 on I2C and three keys.
 - `examples/Leds`: a bare ESP32-S3 with a ring, a strip, a MAX7219 matrix and
   an RGB LED.
 

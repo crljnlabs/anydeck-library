@@ -10,6 +10,7 @@
 #include "AnalogInput.h"
 #include "Display.h"
 #include "DisplayFeed.h"
+#include "PaintedFeed.h"
 #include "Key.h"
 #include "Lamp.h"
 #include "Layout.h"
@@ -72,8 +73,8 @@ class Device : public USBHIDDevice {
   // inputs, reports them, and draws what the PC sent.
   void loop();
 
-  // What `display` shows while the PC does not draw on it. The first display
-  // shows the library's StatusScreen unless set, the others stay dark;
+  // What `display` shows while the PC does not draw on it. The first colour
+  // display shows the library's StatusScreen unless set, the others stay dark;
   // nullptr leaves it dark. One screen object per display. Call before
   // begin().
   void setOwnScreen(Display& display, OwnScreen* screen) {

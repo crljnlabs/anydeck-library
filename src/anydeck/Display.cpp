@@ -34,7 +34,64 @@ constexpr int16_t kSquareInset = 4;
 constexpr uint32_t kWakeSettleMs = 5;
 constexpr uint32_t kAwakeAtLeastMs = 120;
 
-lgfx::Panel_Device* makePanel(Panel panel) {
+// LovyanGFX's SH110x is set up for the SH1107's 128 x 128; the SH1106 on
+// 1.3" modules has 64 rows. Laid out like LovyanGFX's SSD1306, so both turn
+// the same way with the same rotation.
+struct PanelSh1106 : public lgfx::Panel_SH110x {
+ protected:
+  const uint8_t* getInitCommands(uint8_t listno) const override {
+    static constexpr uint8_t kList[] = {
+        0xAE,        // display off
+        0xD5, 0x80,  // clock
+        0xA8, 0x3F,  // 64 rows
+        0xD3, 0x00,  // no row offset
+        0x40,        // start line 0
+        0xAD, 0x8B,  // its own charge pump on
+        0xA0,        // columns left to right
+        0xC0,        // rows top to bottom
+        0xDA, 0x12,  // COM pins alternating
+        0x81, 0x80,  // contrast
+        0xD9, 0x22,  // precharge
+        0xDB, 0x35,  // VCOM level
+        0xA4,        // shows its memory
+        0xA6,        // not inverted
+        0xAF,        // display on
+        0xFF, 0xFF,  // end
+    };
+    return listno == 0 ? kList : nullptr;
+  }
+};
+
+// LovyanGFX's SSD1306 drives 64 rows; a 0.91" module has 32, on other COM
+// pins.
+struct PanelSsd1306Rows32 : public lgfx::Panel_SSD1306 {
+  PanelSsd1306Rows32() { _compins = 0x02; }
+
+ protected:
+  const uint8_t* getInitCommands(uint8_t listno) const override {
+    static constexpr uint8_t kList[] = {
+        0xAE,        // display off
+        0xD5, 0x80,  // clock
+        0xA8, 0x1F,  // 32 rows
+        0xD3, 0x00,  // no row offset
+        0x40,        // start line 0
+        0x20, 0x00,  // horizontal addressing
+        0xA0,        // columns left to right
+        0xC0,        // rows top to bottom
+        0xDB, 0x10,  // VCOM level
+        0xA4,        // shows its memory
+        0x2E,        // no scrolling
+        0x8D, 0x14,  // charge pump on
+        0xAF,        // display on
+        0x81, 0x00,  // contrast
+        0xD9, 0x11,  // precharge
+        0xFF, 0xFF,  // end
+    };
+    return listno == 0 ? kList : nullptr;
+  }
+};
+
+lgfx::Panel_Device* makePanel(Panel panel, uint16_t height) {
   switch (panel) {
     case Panel::kSt7789:
       return new (std::nothrow) lgfx::Panel_ST7789;
@@ -48,6 +105,13 @@ lgfx::Panel_Device* makePanel(Panel panel) {
       return new (std::nothrow) lgfx::Panel_ILI9488;
     case Panel::kGc9a01:
       return new (std::nothrow) lgfx::Panel_GC9A01;
+    case Panel::kSsd1306:
+      if (height == 32) {
+        return new (std::nothrow) PanelSsd1306Rows32;
+      }
+      return new (std::nothrow) lgfx::Panel_SSD1306;
+    case Panel::kSh1106:
+      return new (std::nothrow) PanelSh1106;
   }
   return nullptr;
 }
@@ -70,6 +134,10 @@ Memory memoryOf(Panel panel) {
       return {320, 480};
     case Panel::kGc9a01:
       return {240, 240};
+    case Panel::kSsd1306:
+      return {128, 64};
+    case Panel::kSh1106:
+      return {132, 64};  // 128 shown, centred
   }
   return {240, 320};
 }
@@ -94,6 +162,51 @@ SpiBus gBuses[] = {{SPI2_HOST}};
 
 // The bus for these pins: the one they already have, or a free one. Null
 // when every bus is taken by other pins.
+// The I2C ports OLEDs may use, the same way: port 1 first, so the core's Wire
+// on port 0 stays the sketch's - and the INA219's.
+struct I2cPort {
+  int8_t port;
+  int8_t clock = -1;
+  int8_t data = -1;
+};
+I2cPort gPorts[] = {{1}, {0}};
+
+const I2cPort* portFor(int8_t clock, int8_t data) {
+  for (I2cPort& port : gPorts) {
+    if (port.clock == clock && port.data == data) {
+      return &port;
+    }
+  }
+  for (I2cPort& port : gPorts) {
+    if (port.clock < 0) {
+      port.clock = clock;
+      port.data = data;
+      return &port;
+    }
+  }
+  return nullptr;
+}
+
+// The OLED's address: the one given, or 0x3C or 0x3D, whichever answers. 0
+// when none does.
+uint8_t findOled(const I2cPort& port, uint8_t given) {
+  if (lgfx::i2c::init(port.port, port.data, port.clock).has_error()) {
+    return 0;
+  }
+  const uint8_t candidates[] = {given, 0x3C, 0x3D};
+  for (uint8_t address : candidates) {
+    // A control byte alone: "commands follow", and none does.
+    const uint8_t control = 0x00;
+    if (address != 0 && lgfx::i2c::transactionWrite(port.port, address, &control, 1).has_value()) {
+      return address;
+    }
+    if (given != 0) {
+      return 0;  // the address given is the only one to try
+    }
+  }
+  return 0;
+}
+
 const SpiBus* busFor(int8_t clock, int8_t data) {
   for (SpiBus& bus : gBuses) {
     if (bus.clock == clock && bus.data == data) {
@@ -122,28 +235,47 @@ bool Display::begin() {
   // Backlight before the panel, and before anything that could block: see
   // kAliveBrightness for why this is worth a brief glimpse of the panel's
   // uninitialised content.
-  if (dimmable()) {
+  if (config_.backlightPin >= 0) {
     ledcAttach(config_.backlightPin, kBacklightFrequency, kBacklightResolutionBits);
     setBrightness(kAliveBrightness);
   }
 
-  const SpiBus* spi = busFor(config_.pins.clock, config_.pins.data);
-  panel_ = makePanel(config_.panel);
-  if (spi == nullptr || panel_ == nullptr) {
+  panel_ = makePanel(config_.panel, panelHeight_);
+  if (panel_ == nullptr) {
     return false;
   }
-
-  auto bus = bus_.config();
-  bus.spi_host = spi->host;
-  // A module without CS only listens in mode 3.
-  bus.spi_mode = config_.pins.cs < 0 ? 3 : 0;
-  bus.freq_write = config_.spiHz;
-  bus.pin_sclk = config_.pins.clock;
-  bus.pin_mosi = config_.pins.data;
-  bus.pin_miso = -1;
-  bus.pin_dc = config_.pins.dc;
-  bus_.config(bus);
-  panel_->setBus(&bus_);
+  // An OLED without DC talks I2C; everything else SPI.
+  if (oneBit() && config_.pins.dc < 0) {
+    const I2cPort* port = portFor(config_.pins.clock, config_.pins.data);
+    const uint8_t address = port != nullptr ? findOled(*port, config_.i2cAddress) : 0;
+    if (address == 0) {
+      return false;
+    }
+    auto bus = i2c_.config();
+    bus.i2c_port = port->port;
+    bus.i2c_addr = address;
+    bus.pin_scl = config_.pins.clock;
+    bus.pin_sda = config_.pins.data;
+    bus.freq_write = 400000;
+    i2c_.config(bus);
+    panel_->setBus(&i2c_);
+  } else {
+    const SpiBus* spi = busFor(config_.pins.clock, config_.pins.data);
+    if (spi == nullptr) {
+      return false;
+    }
+    auto bus = spi_.config();
+    bus.spi_host = spi->host;
+    // A module without CS only listens in mode 3.
+    bus.spi_mode = config_.pins.cs < 0 ? 3 : 0;
+    bus.freq_write = config_.spiHz;
+    bus.pin_sclk = config_.pins.clock;
+    bus.pin_mosi = config_.pins.data;
+    bus.pin_miso = -1;
+    bus.pin_dc = config_.pins.dc;
+    spi_.config(bus);
+    panel_->setBus(&spi_);
+  }
 
   const Memory memory = memoryOf(config_.panel);
   auto panel = panel_->config();
@@ -169,6 +301,9 @@ bool Display::begin() {
   begun_ = true;
   panelAwake_ = true;
   panelWokeMs_ = millis();
+  if (config_.backlightPin < 0 && dimmable()) {
+    gfx_.setBrightness(brightness_);  // an OLED: its contrast, dark until it fades in
+  }
   return true;
 }
 
@@ -186,8 +321,10 @@ void Display::setBrightness(uint8_t brightness) {
     setPanelAwake(true);
   }
   brightness_ = brightness;
-  if (dimmable()) {
+  if (config_.backlightPin >= 0) {
     ledcWrite(config_.backlightPin, brightness);
+  } else if (oneBit() && begun_) {
+    gfx_.setBrightness(brightness);  // an OLED dims itself
   }
   if (brightness == 0) {
     setPanelAwake(false);

@@ -104,6 +104,21 @@ void entries() {
   expect(same(out, writeDisplayEntry(keypad, out),
               {0x18, 0x01, 0xf0, 0x00, 0x01, 0x00, 0x03, 0x2b, 0x46, 0x01, 0x17, 0x01, 0xe1, 0x00, 0x04}),
          "0x02: the keypad's display, 15 bytes as before");
+
+  // An SSD1306 OLED, 128 x 64: one bit, painted and dimmable, white - the
+  // bytes of anydeck's virtual 0.96" OLED.
+  DisplayEntry oled;
+  oled.width = 128;
+  oled.height = 64;
+  oled.pixelFormat = kPixelFormatOneBit;
+  oled.physicalWidthTenthMm = 219;
+  oled.physicalHeightTenthMm = 109;
+  oled.flags = kFlagPainted | kFlagDimmable;
+  oled.light = 0xFFFF;
+  expect(same(out, writeDisplayEntry(oled, out),
+              {0x80, 0x00, 0x40, 0x00, 0x02, 0x00, 0x00, 0x00, 0xdb, 0x00, 0x6d,
+               0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff}),
+         "0x02: an OLED, as anydeck's virtual one");
 }
 
 // --- pages ---------------------------------------------------------------------------
