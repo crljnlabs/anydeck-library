@@ -69,6 +69,17 @@ and in the keyboard repository; not yet tried on a device.
   send their own number; the LED mixer, stopping, sends `0xFF`.
 - **The boot screen's wheel** is drawn by the library, smoothed, into a
   22 x 22 buffer: LovyanGFX has no smooth arc.
+- **OLEDs** (2026-11-05, Jonathan bought one to try): `Panel::kSsd1306`
+  (128 x 64, and 128 x 32 with its own setup) and `kSh1106` (128 x 64 in
+  its 132 columns; LovyanGFX's SH110x is set up for the SH1107, so the
+  library brings its own setup, laid out like LovyanGFX's SSD1306). Four
+  pins without DC: I2C, port 1 first so `Wire` stays the sketch's, address
+  0x3C or 0x3D found by trying. The capability entry says one bit, painted,
+  dimmable and the light's colour - the bytes of anydeck's virtual OLED
+  (`test/leds`). A `PaintedFeed` takes the painted rectangles and pushes the
+  whole picture on "show"; LovyanGFX keeps the panel's copy and sends only
+  what changed. Contrast dims it; brightness 0 switches it off. No status
+  screen and no boot screen on an OLED.
 - **Memory:** the keypad's firmware takes 1.7 KB more RAM and 17 KB more
   flash than with TFT_eSPI; a device without a display 12 KB less RAM.
 
@@ -81,6 +92,14 @@ The keypad (`keyboard`, branch `feat/multiple-displays`):
 2. The boot screen: logo, name, the wheel turning smoothly.
 3. anydeck draws: a page, a photo, a moved and a faded piece.
 4. Brightness from anydeck, sleep after 5 minutes on the own screen.
+
+The OLED (`examples/Oled`, pins to taste):
+
+1. Found at its address, nothing in the serial log about it.
+2. anydeck paints it: text sharp, grey dithered, not upside down (else
+   `rotation = 2`), on SH1106 no stripe at the left or right edge (else
+   `offsetX`).
+3. Brightness from anydeck; 0 switches it off.
 
 Two displays: `examples/TwoDisplays`, an ST7789 and a GC9A01 on one bus -
 both drawn, brightness each, one handed back while the other keeps drawing.
