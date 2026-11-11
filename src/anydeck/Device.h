@@ -21,7 +21,6 @@
 #include "RotaryEncoder.h"
 #include "BootScreen.h"
 #include "PowerSource.h"
-#include "StatusScreen.h"
 
 namespace anydeck {
 
@@ -74,7 +73,8 @@ class Device : public USBHIDDevice {
   void loop();
 
   // What `display` shows while the PC does not draw on it. The first colour
-  // display shows the library's StatusScreen unless set, the others stay dark;
+  // display shows the library's waiting screen unless set - the logo and
+  // that there is no connection - the others stay dark;
   // nullptr leaves it dark. One screen object per display. Call before
   // begin().
   void setOwnScreen(Display& display, OwnScreen* screen) {
@@ -171,7 +171,8 @@ class Device : public USBHIDDevice {
   int8_t dataTo_ = kDataNowhere;
   // USB task only: the page of the capability report the PC asks for next.
   uint8_t capabilityPage_ = 0;
-  StatusScreen statusScreen_{0, 0};
+  // The waiting screen, set by add(Display&) like the boot screen.
+  OwnScreen* waitingScreen_ = nullptr;
   bool serialReport_ = true;
 
   // --- report 0x01 (main loop) ----------------------------------------------

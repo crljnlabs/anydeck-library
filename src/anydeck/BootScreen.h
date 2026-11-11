@@ -1,4 +1,5 @@
-// The boot screen: anydeck's web intro, centred on the display.
+// The boot screen: anydeck's web intro, centred on the display. And the
+// waiting screen, where it leaves off.
 
 #pragma once
 
@@ -6,6 +7,7 @@
 
 #include "BootArt.h"
 #include "Display.h"
+#include "OwnScreen.h"
 
 namespace anydeck {
 namespace detail {
@@ -50,12 +52,30 @@ class BootScreen final : public Boot {
   uint32_t waitingMs() const override { return animationDone() ? millis() - startMs_ - kSettleMs : 0; }
   void end() override;
 
+  // The intro's last frame at once, the wheel already turning: for the
+  // waiting screen. The buffer is only needed while the logo is put together.
+  void beginEnd(Display& display);
+  // Turns the wheel when a frame is due.
+  void turnWheel();
+  // Below the wheel, centred: where the waiting screen's words go.
+  int16_t wordsX() const { return wheelX_; }
+  int16_t wordsY() const { return wheelY_ + kWheelRadius + kWordsGap; }
+
+  // Room the waiting screen's words take below the wheel: two lines.
+  static constexpr int16_t kWordsGap = 12;
+  static constexpr int16_t kWordsLine = 18;
+
  private:
   static constexpr uint32_t kSettleMs = 3280;
   // The loading wheel, and the square it is put together in.
   static constexpr int16_t kWheelRadius = 10;
   static constexpr int16_t kWheelBox = 2 * kWheelRadius + 2;
 
+  // Where logo and wheel go, the same for the intro and the waiting screen.
+  void place(Display& display);
+  bool allocate();
+  void push();
+  static int16_t wordColumns(float reveal);
   void compose(const boot_art::Image& key, int16_t wordColumns, uint8_t opacity, int16_t aside);
   void drawWheel(uint32_t at);
 
@@ -78,6 +98,18 @@ class BootScreen final : public Boot {
   int16_t shownWord_ = -1;
   int16_t shownAside_ = 0;
   uint8_t shownOpacity_ = 0;
+};
+
+// The own screen the library ships, on the first colour display: the logo as
+// the boot screen leaves it, the wheel still turning, and below it that the
+// device has no connection. It stays until anydeck draws.
+class WaitingScreen final : public OwnScreen {
+ public:
+  void begin(Display& display) override;
+  void update() override { picture_.turnWheel(); }
+
+ private:
+  BootScreen picture_;
 };
 
 }  // namespace detail

@@ -31,6 +31,5 @@
 #include "anydeck/OwnScreen.h"
 #include "anydeck/PowerSource.h"
 #include "anydeck/RotaryEncoder.h"
-#include "anydeck/StatusScreen.h"
 
 using Anydeck = anydeck::Device;

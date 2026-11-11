@@ -47,7 +47,8 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
   the key turning to face you, the name coming out - then a loading wheel
   until the PC's first picture.
 - **The own screen:** until the PC draws, and whenever it hands a display
-  back, the device shows a status screen of its own - or one you write.
+  back, the device shows anydeck's logo, the loading wheel and that there
+  is no connection - or a screen you write.
 - **Sleep:** a display goes dark after a while on the own screen, and the
   whole device turns frugal while the computer sleeps - woken by the computer,
   or waking it with a key.
@@ -193,7 +194,7 @@ anydeck::Display oled({
 
 Upside down: `.rotation = 2`. Two OLEDs on the same two pins need different
 addresses. The library takes I2C port 1 for them, so `Wire` on port 0 stays
-free - for an INA219, say, on pins of its own. An OLED gets no status screen
+free - for an INA219, say, on pins of its own. An OLED gets no waiting screen
 and no boot screen: both are made for a colour display.
 
 ### When a module differs from its kind
@@ -207,8 +208,9 @@ and no boot screen: both are made for a colour display.
 
 ### Your own screen
 
-The first colour display shows the library's `StatusScreen` - the keys held
-and the first encoder's position - the others stay dark. To show something else,
+The first colour display shows the library's waiting screen - the logo as the
+boot screen leaves it, the wheel still turning, and "Es konnte keine
+Verbindung aufgebaut werden" below - the others stay dark. To show something else,
 derive from `anydeck::OwnScreen` and draw through LovyanGFX:
 
 ```cpp

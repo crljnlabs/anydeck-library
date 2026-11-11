@@ -31,7 +31,7 @@ anydeck::Display right({
     .cornerRadius = 120,
 });
 
-// The first display shows the library's status screen while anydeck does
+// The first display shows the library's waiting screen while anydeck does
 // not draw on it, the second stays dark.
 Anydeck device({.manufacturer = "me", .product = "two-screens"}, key1, key2, key3, left, right);
 

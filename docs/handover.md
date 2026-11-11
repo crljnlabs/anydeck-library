@@ -58,8 +58,9 @@ PlatformIO, not flashed: Jonathan tests on the device.
 
 1. Flash: `python3 scripts/flash.py` in `keyboard`.
 2. The display glows dimly, then the boot screen plays (see
-   docs/tasks/sleep-and-boot-screen.md); without anydeck the status screen
-   follows: "ANYDECK", "KEYPAD 6+1", the encoder panel and six tiles.
+   docs/tasks/sleep-and-boot-screen.md); without anydeck the waiting screen
+   follows: the logo, the wheel still turning, and "Es konnte keine
+   Verbindung aufgebaut werden".
 3. anydeck finds "crljn-board" by "crljn.labs" as the same device as before
    (same serial number), with six keys and one encoder.
 4. Keys and knob reach anydeck; clockwise counts up.

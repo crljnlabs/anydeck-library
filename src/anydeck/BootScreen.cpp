@@ -33,6 +33,7 @@ constexpr int16_t kWheelGap = 14;
 constexpr uint16_t kWheelTrack = 0x2945;   // a dim grey on the ground
 constexpr uint16_t kWheelArc = 0xF321;     // anydeck's orange, #f2650e
 constexpr uint32_t kWheelTurnMs = 900;     // one turn
+constexpr uint16_t kWordsColour = 0xAD55;  // a light grey, quieter than white
 
 float easeOut(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
 float easeInOutQuad(float t) { return t < 0.5f ? 2 * t * t : 1 - (-2 * t + 2) * (-2 * t + 2) / 2; }
@@ -67,11 +68,9 @@ const Image& front() { return boot_art::kSweep[boot_art::kSweepCount - 1]; }
 
 }  // namespace
 
-bool BootScreen::begin(Display& display) {
+void BootScreen::place(Display& display) {
   display_ = &display;
   const int16_t size = static_cast<int16_t>(boot_art::kKeySize);
-  keyX_ = display.width() / 2 - size / 2;
-  keyY_ = display.height() / 2 - size / 2 - kLift;
 
   // Once the name is out, what can be seen of key and word is centred: the
   // key steps aside by that much, pushed by the word arriving.
@@ -79,29 +78,54 @@ bool BootScreen::begin(Display& display) {
   const int16_t visibleRight = boot_art::kWord.x + boot_art::kWord.width;
   asideFinal_ = size / 2 - (visibleLeft + visibleRight) / 2;
 
-  // The area every frame covers: each picture where the key starts, and where
-  // it ends up beside the word.
+  // The area every frame covers, within the key's box: each picture where
+  // the key starts, and where it ends up beside the word.
   int16_t left = INT16_MAX, top = INT16_MAX, right = INT16_MIN, bottom = INT16_MIN;
   auto cover = [&](const Image& image, int16_t dx) {
-    left = min<int16_t>(left, keyX_ + dx + image.x);
-    top = min<int16_t>(top, keyY_ + image.y);
-    right = max<int16_t>(right, keyX_ + dx + image.x + image.width);
-    bottom = max<int16_t>(bottom, keyY_ + image.y + image.height);
+    left = min<int16_t>(left, dx + image.x);
+    top = min<int16_t>(top, image.y);
+    right = max<int16_t>(right, dx + image.x + image.width);
+    bottom = max<int16_t>(bottom, image.y + image.height);
   };
   for (uint8_t i = 0; i < boot_art::kSeatCount; ++i) cover(boot_art::kSeat[i], 0);
   for (uint8_t i = 0; i < boot_art::kSweepCount; ++i) cover(boot_art::kSweep[i], 0);
   cover(front(), asideFinal_);
   cover(boot_art::kWord, asideFinal_);
-  left_ = max<int16_t>(0, left);
-  top_ = max<int16_t>(0, top);
-  width_ = min<int16_t>(display.width(), right) - left_;
-  height_ = min<int16_t>(display.height(), bottom) - top_;
+
+  // A little above the middle, to leave room for the wheel; higher still
+  // when the waiting screen's words would not fit below it.
+  keyX_ = display.width() / 2 - size / 2;
+  keyY_ = display.height() / 2 - size / 2 - kLift;
+  const int16_t wordsBottom =
+      keyY_ + bottom + kWheelGap + 2 * kWheelRadius + kWordsGap + 2 * kWordsLine;
+  if (wordsBottom > display.safeBottom()) {
+    keyY_ = max<int16_t>(keyY_ - (wordsBottom - display.safeBottom()), -top);
+  }
+
+  left_ = max<int16_t>(0, keyX_ + left);
+  top_ = max<int16_t>(0, keyY_ + top);
+  width_ = min<int16_t>(display.width(), keyX_ + right) - left_;
+  height_ = min<int16_t>(display.height(), keyY_ + bottom) - top_;
 
   wheelX_ = display.width() / 2;
   wheelY_ = top_ + height_ + kWheelGap + kWheelRadius;
+}
 
+bool BootScreen::allocate() {
+  if (width_ <= 0 || height_ <= 0) {
+    return false;
+  }
   buffer_ = static_cast<uint16_t*>(bigAlloc(static_cast<size_t>(width_) * height_ * sizeof(uint16_t)));
-  if (buffer_ == nullptr || width_ <= 0 || height_ <= 0) {
+  return buffer_ != nullptr;
+}
+
+void BootScreen::push() {
+  display_->gfx().pushImage(left_, top_, width_, height_, reinterpret_cast<const lgfx::rgb565_t*>(buffer_));
+}
+
+bool BootScreen::begin(Display& display) {
+  place(display);
+  if (!allocate()) {
     end();
     return false;
   }
@@ -109,6 +133,42 @@ bool BootScreen::begin(Display& display) {
   started_ = false;
   shownKey_ = nullptr;
   return true;
+}
+
+void BootScreen::beginEnd(Display& display) {
+  place(display);
+  lgfx::LGFX_Device& gfx = display.gfx();
+  // Around the logo only: coming from the boot screen, the logo stays put
+  // instead of blinking.
+  gfx.fillRect(0, 0, display.width(), top_, boot_art::kGround);
+  gfx.fillRect(0, top_ + height_, display.width(), display.height() - top_ - height_, boot_art::kGround);
+  gfx.fillRect(0, top_, left_, height_, boot_art::kGround);
+  gfx.fillRect(left_ + width_, top_, display.width() - left_ - width_, height_, boot_art::kGround);
+  if (allocate()) {
+    compose(front(), wordColumns(1), 255, asideFinal_);
+    push();
+    end();
+  } else {
+    gfx.fillRect(left_, top_, width_, height_, boot_art::kGround);
+  }
+  // The wheel as it is once faded in.
+  const uint32_t now = millis();
+  started_ = true;
+  startMs_ = now - kSettleMs - kWheelFade;
+  lastFrameMs_ = now;
+  drawWheel(now - startMs_);
+}
+
+void BootScreen::turnWheel() {
+  if (!started_ || display_ == nullptr) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (now - lastFrameMs_ < kFrameMs) {
+    return;
+  }
+  lastFrameMs_ = now;
+  drawWheel(now - startMs_);
 }
 
 void BootScreen::end() {
@@ -145,16 +205,12 @@ void BootScreen::update() {
 
   const float reveal = easeOut(between(at, kWait, kName));
   const int16_t aside = static_cast<int16_t>(lroundf(asideFinal_ * reveal));
-  // Columns of the word's picture uncovered: the clip is on the word's box,
-  // which starts kWordX into the key's box; its picture starts at kWord.x.
-  const int16_t wordColumns =
-      reveal > 0 ? static_cast<int16_t>(lroundf(reveal * boot_art::kWordWidth)) - (boot_art::kWord.x - boot_art::kWordX)
-                 : 0;
+  const int16_t wordColumns = BootScreen::wordColumns(reveal);
   const uint8_t opacity = static_cast<uint8_t>(lroundf(255 * easeOut(between(at, 0, kAppear))));
 
   if (key != shownKey_ || wordColumns != shownWord_ || aside != shownAside_ || opacity != shownOpacity_) {
     compose(*key, wordColumns, opacity, aside);
-    display_->gfx().pushImage(left_, top_, width_, height_, reinterpret_cast<const lgfx::rgb565_t*>(buffer_));
+    push();
     shownKey_ = key;
     shownWord_ = wordColumns;
     shownAside_ = aside;
@@ -164,6 +220,13 @@ void BootScreen::update() {
   if (at >= kSettleMs) {
     drawWheel(at);
   }
+}
+
+int16_t BootScreen::wordColumns(float reveal) {
+  // Columns of the word's picture uncovered: the clip is on the word's box,
+  // which starts kWordX into the key's box; its picture starts at kWord.x.
+  return reveal > 0 ? static_cast<int16_t>(lroundf(reveal * boot_art::kWordWidth)) - (boot_art::kWord.x - boot_art::kWordX)
+                    : 0;
 }
 
 void BootScreen::compose(const Image& key, int16_t wordColumns, uint8_t opacity, int16_t aside) {
@@ -249,6 +312,25 @@ void BootScreen::drawWheel(uint32_t at) {
   }
   display_->gfx().pushImage(wheelX_ - kWheelBox / 2, wheelY_ - kWheelBox / 2, kWheelBox, kWheelBox,
                             reinterpret_cast<const lgfx::rgb565_t*>(wheel_));
+}
+
+// --- the waiting screen ----------------------------------------------------------
+
+void WaitingScreen::begin(Display& display) {
+  picture_.beginEnd(display);
+  lgfx::LGFX_Device& gfx = display.gfx();
+  // Font 2 has no umlauts: the words are picked to need none. Font 0 when a
+  // narrow display has no room for it.
+  static const char* const kLines[] = {"Es konnte keine Verbindung", "aufgebaut werden"};
+  const lgfx::IFont* font = &lgfx::fonts::Font2;
+  if (gfx.textWidth(kLines[0], font) > display.safeWidth()) {
+    font = &lgfx::fonts::Font0;
+  }
+  gfx.setTextDatum(lgfx::textdatum::top_center);
+  gfx.setTextColor(kWordsColour, boot_art::kGround);
+  for (uint8_t i = 0; i < 2; ++i) {
+    gfx.drawString(kLines[i], picture_.wordsX(), picture_.wordsY() + i * BootScreen::kWordsLine, font);
+  }
 }
 
 }  // namespace detail

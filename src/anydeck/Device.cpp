@@ -142,6 +142,8 @@ void Device::add(Display& display) {
   layout_.display = true;
   static detail::BootScreen boot;
   boot_ = &boot;
+  static detail::WaitingScreen waiting;
+  waitingScreen_ = &waiting;
 }
 
 void Device::add(LedGroup& group) {
@@ -179,7 +181,6 @@ void Device::finish() {
   layout_.ledPower = leds_.lights();
   layout_.display = displayCount_ > 0 || leds_.lights();
   descriptorLength_ = detail::buildDescriptor(layout_, descriptor_);
-  statusScreen_ = StatusScreen(layout_.keys, layout_.encoders);
   gIdentity = &identity_;
   // Registered from the constructor of a global: USB starts in app_main, and
   // the interface has to be known by then or it never appears.
@@ -245,12 +246,12 @@ void Device::begin() {
 void Device::beginDisplays() {
   // The first colour display that wants the boot screen gets it; the others
   // show their own screens meanwhile. Every feed holds the PC's pictures
-  // until the boot screen ends, so all of them change at once. The status
+  // until the boot screen ends, so all of them change at once. The waiting
   // screen goes on the first colour display: an OLED is too small for it.
   for (uint8_t i = 0; i < displayCount_; ++i) {
     if (!displays_[i]->oneBit()) {
       if (!displays_[i]->ownScreenChosen_) {
-        displays_[i]->ownScreen_ = &statusScreen_;
+        displays_[i]->ownScreen_ = waitingScreen_;
       }
       break;
     }
