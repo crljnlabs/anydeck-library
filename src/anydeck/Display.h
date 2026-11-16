@@ -12,6 +12,9 @@
 namespace anydeck {
 
 class OwnScreen;
+namespace detail {
+class DisplayHub;
+}
 
 // The controller on the display module - printed on the module, or in the
 // seller's description. Each keeps its usual settings; DisplayConfig can
@@ -161,7 +164,8 @@ class Display {
   int16_t safeHeight() const { return height() - 2 * safeInset(); }
 
  private:
-  friend class Device;
+  friend class Device;  // for setOwnScreen()
+  friend class detail::DisplayHub;
 
   // Brings up the bus and the panel. False when it could not: no bus left
   // for its pins, no OLED answering on I2C, or no memory for its driver.
