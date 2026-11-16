@@ -473,6 +473,13 @@ pio ci examples/Keypad --lib . --project-conf examples/platformio.ini
   and their pages, the LED packets into a group's buffer, painting a matrix,
   the power estimate and the dimming, where a matrix's pixels sit. Its
   expected bytes come from anydeck's virtual device.
+- `test/slim` checks that a firmware without a display carries no display
+  code: `python3 test/slim/check_slim.py` builds Knobs and Keypad and reads
+  their symbols. The device reaches its displays only through `Displays`,
+  and only `Device::add(Display&)` makes the object behind it - so the linker
+  leaves LovyanGFX's drivers, the feeds and the boot screen out of a sketch
+  without a display (about 60 KB). A part only some devices have should
+  follow the same pattern.
 - `-D ANYDECK_USB_STRESS=1` builds a test that sends a report every 10 ms
   whether anything changed or not. Send display pictures meanwhile: a USB
   stack that cannot take both at once drops the device off the bus.
