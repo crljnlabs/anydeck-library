@@ -22,35 +22,22 @@ namespace detail {
 // keep running while it plays. Each frame is put together in a buffer the
 // size of the logo's area and pushed in one go, so nothing flickers.
 //
-// The device reaches it through Boot, so a device without a display carries
-// none of it: only Device::add(Display&) makes one, and the linker drops what
-// nothing makes - the pictures are about 100 KB.
-class Boot {
+// Only the DisplayHub has one, so a device without a display carries none of
+// it - the pictures are about 100 KB (Displays.h).
+class BootScreen final {
  public:
   // Fills the display with the intro's ground. False when there is no memory
   // for the buffer: the device goes straight to its own screen.
-  virtual bool begin(Display& display) = 0;
+  bool begin(Display& display);
   // Draws the next frame when one is due. The clock starts with the first
   // call, so a slow setup() does not eat into the opening.
-  virtual void update() = 0;
+  void update();
   // The name is out and the wheel turns.
-  virtual bool animationDone() const = 0;
+  bool animationDone() const { return started_ && millis() - startMs_ >= kSettleMs; }
   // How long the wheel has been turning.
-  virtual uint32_t waitingMs() const = 0;
+  uint32_t waitingMs() const { return animationDone() ? millis() - startMs_ - kSettleMs : 0; }
   // Frees the buffers. What is on the panel stays until something draws.
-  virtual void end() = 0;
-
- protected:
-  ~Boot() = default;
-};
-
-class BootScreen final : public Boot {
- public:
-  bool begin(Display& display) override;
-  void update() override;
-  bool animationDone() const override { return started_ && millis() - startMs_ >= kSettleMs; }
-  uint32_t waitingMs() const override { return animationDone() ? millis() - startMs_ - kSettleMs : 0; }
-  void end() override;
+  void end();
 
   // The intro's last frame at once, the wheel already turning: for the
   // waiting screen. The buffer is only needed while the logo is put together.

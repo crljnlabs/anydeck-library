@@ -9,8 +9,7 @@
 
 #include "AnalogInput.h"
 #include "Display.h"
-#include "DisplayFeed.h"
-#include "PaintedFeed.h"
+#include "Displays.h"
 #include "Key.h"
 #include "Lamp.h"
 #include "Layout.h"
@@ -19,7 +18,6 @@
 #include "Leds.h"
 #include "OwnScreen.h"
 #include "RotaryEncoder.h"
-#include "BootScreen.h"
 #include "PowerSource.h"
 
 namespace anydeck {
@@ -127,25 +125,14 @@ class Device : public USBHIDDevice {
   void storeFastButtons(const uint8_t* mask);
   void reportOverSerial();
 
-  // What a display shows while the PC does not draw on it.
-  void showOwnScreen(Display& display);
-  // Brings up every display, draws its own screen or the boot screen, and
-  // fades them in together.
-  void beginDisplays();
-
   // --- sleep ------------------------------------------------------------------
   // Awake - each display going to sleep on its own after its sleepAfterMs on
   // the own screen - or the whole device frugal while the computer has
   // suspended the USB bus.
   enum class Power : uint8_t { kAwake, kSuspended };
   void updatePower(bool activity);
-  void applyPcBrightness(Display& display);
   // What the displays draw now, mA: less for the LEDs.
   uint32_t displayMilliamps() const;
-
-  // --- the boot screen -------------------------------------------------------
-  void updateBoot();
-  void endBoot();
 
   Identity identity_;
 
@@ -153,7 +140,9 @@ class Device : public USBHIDDevice {
   RotaryEncoder* encoders_[kMaxEncoders] = {};
   ToggleSwitch* toggles_[kMaxToggles] = {};
   detail::AnalogInput* analogs_[kMaxAnalogs] = {};
-  Display* displays_[kMaxDisplays] = {};
+  // The displays, made by add(Display&): null on a device without one, which
+  // then carries none of the display code (Displays.h).
+  detail::Displays* displays_ = nullptr;
   uint8_t displayCount_ = 0;
   detail::Layout layout_;
   // Parts beyond the limits, named in the serial log at begin().
@@ -171,8 +160,6 @@ class Device : public USBHIDDevice {
   int8_t dataTo_ = kDataNowhere;
   // USB task only: the page of the capability report the PC asks for next.
   uint8_t capabilityPage_ = 0;
-  // The waiting screen, set by add(Display&) like the boot screen.
-  OwnScreen* waitingScreen_ = nullptr;
   bool serialReport_ = true;
 
   // --- report 0x01 (main loop) ----------------------------------------------
@@ -195,10 +182,6 @@ class Device : public USBHIDDevice {
   Power power_ = Power::kAwake;
   uint32_t lastActivityMs_ = 0;
   uint32_t cpuMhzAwake_ = 240;
-
-  detail::Boot* boot_ = nullptr;  // set by add(Display&)
-  Display* bootDisplay_ = nullptr;  // while the boot screen is on it
-
 };
 
 }  // namespace anydeck
