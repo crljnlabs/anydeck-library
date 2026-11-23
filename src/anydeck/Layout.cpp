@@ -121,7 +121,7 @@ uint8_t Layout::encoderButtons() const {
   return count;
 }
 
-uint8_t Layout::buttons() const { return static_cast<uint8_t>(keys + encoderButtons() + toggles); }
+uint8_t Layout::buttons() const { return static_cast<uint8_t>(keys + encoderButtons() + toggles + threeWays); }
 
 uint8_t Layout::encoderOffset(uint8_t encoder) const {
   uint8_t at = bytesFor(keys);
@@ -133,8 +133,10 @@ uint8_t Layout::encoderOffset(uint8_t encoder) const {
 
 uint8_t Layout::togglesOffset() const { return encoderOffset(encoders); }
 
+uint8_t Layout::threeWaysOffset() const { return static_cast<uint8_t>(togglesOffset() + bytesFor(toggles)); }
+
 uint8_t Layout::analogOffset(uint8_t analog) const {
-  return static_cast<uint8_t>(togglesOffset() + bytesFor(toggles) + analog);
+  return static_cast<uint8_t>(threeWaysOffset() + bytesFor(static_cast<uint8_t>(2 * threeWays)) + analog);
 }
 
 uint8_t Layout::inputLength() const { return analogOffset(analogs); }
@@ -184,6 +186,25 @@ uint16_t buildDescriptor(const Layout& layout, uint8_t* out) {
   if (layout.toggles > 0) {
     w.buttons(kGroupToggles, button, layout.toggles, Writer::kNoPreferred);
     button += layout.toggles;
+  }
+
+  // --- three-position switches: one button each with the values 0 to 2 ------
+  // 0 one side, 1 the middle, 2 the other side. Still the Button page with no
+  // preferred state - a switch - but two bits wide: anydeck reads the number
+  // of positions off the logical range.
+  if (layout.threeWays > 0) {
+    w.vendorPage();
+    w.usage(kGroupToggles);
+    w.physical();
+    w.buttonPage();
+    w.bytes(0x19, button);                                                // Usage Minimum
+    w.bytes(0x29, static_cast<uint8_t>(button + layout.threeWays - 1));  // Usage Maximum
+    w.logical(0, 2);
+    w.size(2, layout.threeWays);
+    w.input(Writer::kNoPreferred);
+    w.padTo8(static_cast<uint8_t>(2 * layout.threeWays));
+    w.end();
+    button += layout.threeWays;
   }
 
   // --- potentiometers and faders: absolute, 0 to 255 ------------------------

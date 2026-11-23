@@ -98,6 +98,7 @@ class LedHub {
 
   // --- handed from the USB task --------------------------------------------
   std::atomic<int32_t> pendingLimit_{-1};
+  std::atomic<int16_t> pendingFixed_{-1};  // packet 0x13; -1 none
   std::atomic<bool> heard_{false};          // anydeck sent LED packets
   std::atomic<bool> brownoutAsked_{false};  // a GET_REPORT carried the brownout
 

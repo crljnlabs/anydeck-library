@@ -28,6 +28,10 @@ class AnalogInput {
 
   void onChange(ChangeCallback callback) { callback_ = std::move(callback); }
 
+  // Another pin, before Device::begin() - for a sketch that finds out at
+  // the start which pin it is (hardware-tests' slider).
+  void setPin(uint8_t pin) { pin_ = pin; }
+
  protected:
   friend class anydeck::Device;
 
@@ -36,8 +40,8 @@ class AnalogInput {
   void begin() {
     pinMode(pin_, INPUT);
     filtered_ = analogRead(pin_);
-    accepted_ = filtered_;
-    value_ = toValue(filtered_);
+    accepted_ = filtered_ <= kEnd ? 0 : (filtered_ >= 4095 - kEnd ? 4095 : filtered_);
+    value_ = toValue(accepted_);
   }
 
   // True when value() changed.
@@ -48,12 +52,17 @@ class AnalogInput {
     }
     lastSampleMs_ = now;
     filtered_ = (filtered_ * 3 + analogRead(pin_)) / 4;
-    const int32_t moved = static_cast<int32_t>(filtered_) - static_cast<int32_t>(accepted_);
-    if (moved > -kDeadband && moved < kDeadband) {
+    // Near either end it is the end: the smoothing creeps towards the last
+    // few counts and the deadband would hold it short of them - turned all
+    // the way, it has to say 0 or 255.
+    const uint32_t target = filtered_ <= kEnd ? 0 : (filtered_ >= 4095 - kEnd ? 4095 : filtered_);
+    const int32_t moved = static_cast<int32_t>(target) - static_cast<int32_t>(accepted_);
+    const bool atEnd = (target == 0 || target == 4095) && target != accepted_;
+    if (!atEnd && moved > -kDeadband && moved < kDeadband) {
       return false;
     }
-    accepted_ = filtered_;
-    const uint8_t value = toValue(filtered_);
+    accepted_ = target;
+    const uint8_t value = toValue(target);
     if (value == value_) {
       return false;
     }
@@ -74,6 +83,8 @@ class AnalogInput {
   static constexpr uint32_t kSampleMs = 5;
   // About one and a half steps of the 0..255 value.
   static constexpr int32_t kDeadband = 24;
+  // Within this much of an end, the value is the end.
+  static constexpr uint32_t kEnd = 48;
 
   uint8_t pin_;
   uint8_t usage_;

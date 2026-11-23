@@ -105,6 +105,8 @@ lgfx::Panel_Device* makePanel(Panel panel, uint16_t height) {
       return new (std::nothrow) lgfx::Panel_ILI9488;
     case Panel::kGc9a01:
       return new (std::nothrow) lgfx::Panel_GC9A01;
+    case Panel::kGc9b72:
+      return new (std::nothrow) lgfx::Panel_GC9B72;
     case Panel::kSsd1306:
       if (height == 32) {
         return new (std::nothrow) PanelSsd1306Rows32;
@@ -112,6 +114,8 @@ lgfx::Panel_Device* makePanel(Panel panel, uint16_t height) {
       return new (std::nothrow) lgfx::Panel_SSD1306;
     case Panel::kSh1106:
       return new (std::nothrow) PanelSh1106;
+    case Panel::kEPaper:
+      return nullptr;  // GxEPD2's, see EPaperDriver
   }
   return nullptr;
 }
@@ -134,10 +138,14 @@ Memory memoryOf(Panel panel) {
       return {320, 480};
     case Panel::kGc9a01:
       return {240, 240};
+    case Panel::kGc9b72:
+      return {360, 360};
     case Panel::kSsd1306:
       return {128, 64};
     case Panel::kSh1106:
       return {132, 64};  // 128 shown, centred
+    case Panel::kEPaper:
+      return {0, 0};  // its driver's, set by EPaper
   }
   return {240, 320};
 }
@@ -153,6 +161,7 @@ struct SpiBus {
   spi_host_device_t host;
   int8_t clock = -1;
   int8_t data = -1;
+  bool own = false;  // an e-paper's: GxEPD2 drives it, nothing shares it
 };
 #if SOC_SPI_PERIPH_NUM > 2
 SpiBus gBuses[] = {{SPI3_HOST}, {SPI2_HOST}};
@@ -210,13 +219,32 @@ uint8_t findOled(const I2cPort& port, uint8_t given) {
 const SpiBus* busFor(int8_t clock, int8_t data) {
   for (SpiBus& bus : gBuses) {
     if (bus.clock == clock && bus.data == data) {
-      return &bus;
+      return bus.own ? nullptr : &bus;
     }
   }
   for (SpiBus& bus : gBuses) {
     if (bus.clock < 0) {
       bus.clock = clock;
       bus.data = data;
+      return &bus;
+    }
+  }
+  return nullptr;
+}
+
+// A bus for an e-paper alone: a free one, kept from every other display.
+// Null when its pins are a display's already, or no bus is left.
+const SpiBus* ownBusFor(int8_t clock, int8_t data) {
+  for (SpiBus& bus : gBuses) {
+    if (bus.clock == clock && bus.data == data) {
+      return nullptr;
+    }
+  }
+  for (SpiBus& bus : gBuses) {
+    if (bus.clock < 0) {
+      bus.clock = clock;
+      bus.data = data;
+      bus.own = true;
       return &bus;
     }
   }
@@ -232,6 +260,20 @@ Display::Display(const DisplayConfig& config) : config_(config) {
 }
 
 bool Display::begin() {
+  if (ePaper()) {
+    // A bus of its own: GxEPD2 drives it through the core's SPI, which must
+    // not share a host with LovyanGFX's.
+    const SpiBus* spi = ownBusFor(epaperPins_.clock, epaperPins_.data);
+    if (spi == nullptr) {
+      return false;
+    }
+    const uint8_t host = spi->host == SPI2_HOST ? 0 : 1;
+    if (!epaper_->begin(epaperPins_, host, config_.rotation)) {
+      return false;
+    }
+    begun_ = true;
+    return true;
+  }
   // Backlight before the panel, and before anything that could block: see
   // kAliveBrightness for why this is worth a brief glimpse of the panel's
   // uninitialised content.
@@ -308,6 +350,10 @@ bool Display::begin() {
 }
 
 uint16_t Display::milliamps() const {
+  if (ePaper()) {
+    // A few mA while it refreshes, nothing after: no light.
+    return config_.milliamps > 0 ? config_.milliamps : 5;
+  }
   const uint16_t full = config_.milliamps > 0
                             ? config_.milliamps
                             : detail::displayMilliampsAtFull(static_cast<uint32_t>(panelWidth_) * panelHeight_);
@@ -315,6 +361,10 @@ uint16_t Display::milliamps() const {
 }
 
 void Display::setBrightness(uint8_t brightness) {
+  if (ePaper()) {
+    brightness_ = brightness;  // no light to dim; the picture stays
+    return;
+  }
   // Light off before the panel sleeps, and the panel awake before the light
   // comes on: neither moment shows a blank panel lit.
   if (brightness > 0) {
@@ -332,7 +382,7 @@ void Display::setBrightness(uint8_t brightness) {
 }
 
 void Display::setPanelAwake(bool awake) {
-  if (!begun_ || awake == panelAwake_) {
+  if (!begun_ || ePaper() || awake == panelAwake_) {
     return;
   }
   if (awake) {

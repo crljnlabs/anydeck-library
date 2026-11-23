@@ -2,7 +2,7 @@
   "name": "anydeck",
   "version": "0.5.0",
   "description": "Build a USB keypad, knob box, screen or LED device that anydeck understands by naming its parts: keys, rotary encoders, displays, LED rings, strips, matrices and lamps. The library speaks anydeck's device contract.",
-  "keywords": "anydeck, hid, usb, keypad, macropad, rotary encoder, display, oled, ssd1306, ws2812, max7219, led matrix, esp32-s3",
+  "keywords": "anydeck, hid, usb, keypad, macropad, rotary encoder, display, oled, ssd1306, e-paper, ws2812, max7219, led matrix, esp32-s3",
   "repository": {
     "type": "git",
     "url": "https://github.com/crljnlabs/anydeck-library.git"
@@ -22,6 +22,21 @@
       "owner": "lovyan03",
       "name": "LovyanGFX",
       "version": "^1.2.36"
+    },
+    {
+      "owner": "zinggjm",
+      "name": "GxEPD2",
+      "version": "^1.6.4"
+    },
+    {
+      "owner": "adafruit",
+      "name": "Adafruit GFX Library",
+      "version": "^1.11.9"
+    },
+    {
+      "owner": "adafruit",
+      "name": "Adafruit BusIO",
+      "version": "^1.16.1"
     }
   ],
   "export": {

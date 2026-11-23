@@ -108,11 +108,15 @@ void Device::add(RotaryEncoder& encoder) {
 }
 
 void Device::add(ToggleSwitch& toggle) {
-  if (layout_.toggles >= kMaxToggles) {
+  if (layout_.toggles + layout_.threeWays >= kMaxToggles) {
     ++leftOut_;
     return;
   }
-  toggles_[layout_.toggles++] = &toggle;
+  if (toggle.threePositions()) {
+    threeWays_[layout_.threeWays++] = &toggle;
+  } else {
+    toggles_[layout_.toggles++] = &toggle;
+  }
 }
 
 void Device::addAnalog(detail::AnalogInput& analog) {
@@ -210,6 +214,9 @@ void Device::begin() {
   for (uint8_t i = 0; i < layout_.toggles; ++i) {
     toggles_[i]->begin();
   }
+  for (uint8_t i = 0; i < layout_.threeWays; ++i) {
+    threeWays_[i]->begin();
+  }
   for (uint8_t i = 0; i < layout_.analogs; ++i) {
     analogs_[i]->begin();
   }
@@ -226,7 +233,10 @@ void Device::begin() {
   portEXIT_CRITICAL(&lock_);
 
   Serial.printf("anydeck ready: %u keys, %u encoders, %u toggle switches, %u analog", layout_.keys,
-                layout_.encoders, layout_.toggles, layout_.analogs);
+                layout_.encoders, layout_.toggles + layout_.threeWays, layout_.analogs);
+  if (layout_.threeWays > 0) {
+    Serial.printf(" (%u of the switches with three positions)", layout_.threeWays);
+  }
   if (displays_ != nullptr) {
     displays_->printSizes();
   }
@@ -277,6 +287,9 @@ void Device::loop() {
   }
   for (uint8_t i = 0; i < layout_.toggles; ++i) {
     activity = toggles_[i]->update() != Event::kNone || activity;
+  }
+  for (uint8_t i = 0; i < layout_.threeWays; ++i) {
+    activity = threeWays_[i]->updatePosition() || activity;
   }
   for (uint8_t i = 0; i < layout_.analogs; ++i) {
     activity = analogs_[i]->update() || activity;
@@ -388,6 +401,9 @@ void Device::currentState(uint8_t* buffer) const {
     if (toggles_[i]->isPressed()) {
       buffer[layout_.togglesOffset() + i / 8] |= static_cast<uint8_t>(1u << (i % 8));
     }
+  }
+  for (uint8_t i = 0; i < layout_.threeWays; ++i) {
+    buffer[layout_.threeWaysOffset() + i / 4] |= static_cast<uint8_t>(threeWays_[i]->position() << (2 * (i % 4)));
   }
   for (uint8_t i = 0; i < layout_.analogs; ++i) {
     buffer[layout_.analogOffset(i)] = analogs_[i]->value();
@@ -587,6 +603,7 @@ void Device::receiveDisplayPacket(const uint8_t* packet, uint16_t length) {
     case detail::kPacketLedColours:
     case detail::kPacketLedFill:
     case detail::kPacketPowerLimit:
+    case detail::kPacketLedLevel:
       leds_.receive(packet, length);
       return;
     case detail::kPacketData:
@@ -645,6 +662,9 @@ void Device::applyFastButtons(const uint8_t* mask) {
   }
   for (uint8_t i = 0; i < layout_.toggles; ++i) {
     toggles_[i]->setFast(isSet(mask, n++));
+  }
+  for (uint8_t i = 0; i < layout_.threeWays; ++i) {
+    threeWays_[i]->setFast(isSet(mask, n++));
   }
 }
 

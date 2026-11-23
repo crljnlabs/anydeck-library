@@ -7,6 +7,7 @@
 
 #include <LovyanGFX.hpp>
 
+#include "EPaperDriver.h"
 #include "Feed.h"
 
 namespace anydeck {
@@ -26,10 +27,13 @@ enum class Panel : uint8_t {
   kSt7796,   // 3.5" to 4": 320 x 480
   kIli9488,  // 3.5": 320 x 480
   kGc9a01,   // round, 1.28": 240 x 240
+  kGc9b72,   // round, 2.1": 360 x 360
   // One-bit OLEDs: every pixel on or off. On I2C (4 pins: VCC GND SCL SDA)
   // or SPI (7 pins, with DC).
   kSsd1306,  // 0.91" and 0.96": 128 x 32, 128 x 64
   kSh1106,   // 1.3": 128 x 64
+  // An e-paper: made by EPaper (EPaper.h), never named in a DisplayConfig.
+  kEPaper,
 };
 
 // The pins the module is wired to, by what the module calls them. With a DC
@@ -132,10 +136,15 @@ class Display {
   int16_t width() const { return config_.rotation % 2 == 1 ? panelHeight_ : panelWidth_; }
   int16_t height() const { return config_.rotation % 2 == 1 ? panelWidth_ : panelHeight_; }
 
-  // An OLED: every pixel on or off. anydeck paints it finished pictures.
-  bool oneBit() const { return config_.panel == Panel::kSsd1306 || config_.panel == Panel::kSh1106; }
+  // An OLED or an e-paper: every pixel on or off. anydeck paints it finished
+  // pictures.
+  bool oneBit() const {
+    return config_.panel == Panel::kSsd1306 || config_.panel == Panel::kSh1106 || ePaper();
+  }
+  // An e-paper (EPaper): no light, no LovyanGFX - gfx() draws nothing on it.
+  bool ePaper() const { return epaper_ != nullptr; }
 
-  bool dimmable() const { return config_.backlightPin >= 0 || oneBit(); }
+  bool dimmable() const { return !ePaper() && (config_.backlightPin >= 0 || oneBit()); }
 
   // 0 = off, 255 = full brightness. 0 also puts the panel itself to sleep,
   // and anything above 0 wakes it; it keeps its picture meanwhile.
@@ -162,6 +171,16 @@ class Display {
   int16_t safeBottom() const { return height() - safeInset(); }
   int16_t safeWidth() const { return width() - 2 * safeInset(); }
   int16_t safeHeight() const { return height() - 2 * safeInset(); }
+
+  // For the library: the e-paper's driver, null on any other display.
+  detail::EPaperDriver* ePaperDriver() const { return epaper_; }
+
+ protected:
+  // An e-paper's (EPaper): its driver and pins, and how many partial
+  // refreshes it takes before a full one; 0 lets anydeck decide.
+  detail::EPaperDriver* epaper_ = nullptr;
+  EPaperPins epaperPins_;
+  uint8_t partialsBeforeFull_ = 0;
 
  private:
   friend class Device;  // for setOwnScreen()

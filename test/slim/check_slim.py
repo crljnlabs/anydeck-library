@@ -26,6 +26,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # The library's display code: what only a display needs.
 LIBRARY = re.compile(
     r"anydeck::(Display::|detail::(DisplayHub|DisplayFeed|PaintedFeed|BootScreen|WaitingScreen|boot_art::))"
+    # The e-paper's driver, GxEPD2: only where an EPaper is.
+    r"|GxEPD2"
 )
 LOVYAN = re.compile(r"lgfx::")
 # LovyanGFX's own start-up, in every build that compiles it: no drivers.

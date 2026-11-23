@@ -119,6 +119,24 @@ void entries() {
               {0x80, 0x00, 0x40, 0x00, 0x02, 0x00, 0x00, 0x00, 0xdb, 0x00, 0x6d,
                0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff}),
          "0x02: an OLED, as anydeck's virtual one");
+
+  // WeAct's 2.13" e-paper in landscape: one bit, painted, not dimmable; an
+  // e-paper with partial refresh, 1.9 s full, 0.8 s partial.
+  DisplayEntry paper;
+  paper.width = 250;
+  paper.height = 122;
+  paper.pixelFormat = kPixelFormatOneBit;
+  paper.rotation = 1;
+  paper.physicalWidthTenthMm = 486;
+  paper.physicalHeightTenthMm = 237;
+  paper.flags = kFlagPainted;
+  paper.refresh = kRefreshEPaper | kRefreshPartial;
+  paper.fullTenths = 20;
+  paper.partialTenths = 8;
+  expect(same(out, writeDisplayEntry(paper, out),
+              {0xfa, 0x00, 0x7a, 0x00, 0x02, 0x00, 0x01, 0x00, 0xe6, 0x01, 0xed,
+               0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x14, 0x08, 0x00, 0xff, 0xff}),
+         "0x02: an e-paper says how it refreshes");
 }
 
 // --- pages ---------------------------------------------------------------------------
@@ -376,6 +394,21 @@ void power() {
   budget.setBrownout(true);
   budget.write(report);
   expect(report[1] & kReasonBrownout, "power: the brownout is said");
+
+  {
+    // anydeck's fixed level: the estimate counts after it, so a setting
+    // dimmed to fit is not dimmed again.
+    PowerBudget fixed;
+    fixed.begin(200);
+    fixed.setFixed(31);
+    fixed.setEstimate(1567, 0);
+    expect(fixed.level() == 31 && !(fixed.reasons() & kReasonEstimated) && fixed.needed() == 1567,
+           "power: fixed level holds while what is left fits");
+    fixed.setFixed(64);
+    expect(fixed.level() == 64 * PowerBudget::levelFor(1567 * 64 / 255, 200) / 255 &&
+               (fixed.reasons() & kReasonEstimated),
+           "power: fixed level too high: the device dims further");
+  }
 
   expect(PowerBudget::levelFor(800, 400) == 127 && PowerBudget::levelFor(400, 400) == 255 &&
              PowerBudget::levelFor(9999, 0) == 255,

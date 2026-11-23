@@ -58,6 +58,9 @@ void PaintedFeed::receive(const uint8_t* packet, uint16_t length) {
         brightnessPending_ = packet[2];
       }
       break;
+    case kPacketRefreshFully:
+      fullPending_ = true;
+      break;
     default:
       picture_.receive(packet, length);  // paint, data, clear; the rest it leaves
       break;
@@ -75,25 +78,39 @@ bool PaintedFeed::update() {
     memcpy(shown_, picture_.shown(), bytes_);
     fresh_ = false;
   }
+  // Asked for with a picture: it goes with that picture.
+  if (fullPending_) {
+    fullNext_ = true;
+    fullPending_ = false;
+  }
   portEXIT_CRITICAL(&lock_);
   if (fresh) {
     everShown_ = true;
     if (held_) {
       pushAll_ = true;  // shown once the hold ends
     } else {
-      push();
+      push(fullNext_);
+      fullNext_ = false;
       active_ = true;
     }
   }
   if (pushAll_ && !held_) {
-    push();
+    push(fullNext_);
+    fullNext_ = false;
     pushAll_ = false;
     active_ = true;
   }
   return active_;
 }
 
-void PaintedFeed::push() {
+void PaintedFeed::push(bool full) {
+  if (detail::EPaperDriver* paper = display_->ePaperDriver()) {
+    // The glass refreshes - partly, unless asked for all of it. It blocks the
+    // loop meanwhile; packets keep coming in on the USB task, and the newest
+    // picture goes out after.
+    paper->show(shown_, picture_.width(), picture_.height(), full);
+    return;
+  }
   // The whole picture: an OLED's is a kilobyte or so, and the panel keeps a
   // copy of its own that it sends on only where something changed.
   lgfx::LGFX_Device& gfx = display_->gfx();
