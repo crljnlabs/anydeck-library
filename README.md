@@ -209,8 +209,11 @@ and no boot screen: both are made for a colour display.
 ### Your own screen
 
 The first colour display shows the library's waiting screen - the logo as the
-boot screen leaves it, the wheel still turning, and "Es konnte keine
-Verbindung aufgebaut werden" below - the others stay dark. To show something else,
+boot screen leaves it, the wheel still turning, and below it "Es konnte keine
+Verbindung aufgebaut werden" - or "Anydeck verbunden" once anydeck has the
+device open but draws nothing on it, as for a device without a screen set up
+yet. The device cannot tell when anydeck quits, so that stays until the
+computer lets go of the bus. The others stay dark. To show something else,
 derive from `anydeck::OwnScreen` and draw through LovyanGFX:
 
 ```cpp

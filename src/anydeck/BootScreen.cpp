@@ -1,5 +1,7 @@
 #include "BootScreen.h"
 
+#include "Host.h"
+
 #include <math.h>
 
 namespace anydeck {
@@ -317,19 +319,44 @@ void BootScreen::drawWheel(uint32_t at) {
 // --- the waiting screen ----------------------------------------------------------
 
 void WaitingScreen::begin(Display& display) {
+  display_ = &display;
   picture_.beginEnd(display);
-  lgfx::LGFX_Device& gfx = display.gfx();
+  drawWords();
+}
+
+void WaitingScreen::update() {
+  picture_.turnWheel();
+  // anydeck opened the device, or the computer let go of it, while this was
+  // shown.
+  if (display_ != nullptr && anydeckOpened() != shownOpened_) {
+    drawWords();
+  }
+}
+
+void WaitingScreen::drawWords() {
+  Display& display = *display_;
+  shownOpened_ = anydeckOpened();
   // Font 2 has no umlauts: the words are picked to need none. Font 0 when a
   // narrow display has no room for it.
-  static const char* const kLines[] = {"Es konnte keine Verbindung", "aufgebaut werden"};
+  static const char* const kNoConnection[] = {"Es konnte keine Verbindung", "aufgebaut werden"};
+  static const char* const kConnected[] = {"Anydeck verbunden", ""};
+  const char* const* lines = shownOpened_ ? kConnected : kNoConnection;
+  lgfx::LGFX_Device& gfx = display.gfx();
   const lgfx::IFont* font = &lgfx::fonts::Font2;
-  if (gfx.textWidth(kLines[0], font) > display.safeWidth()) {
-    font = &lgfx::fonts::Font0;
+  if (gfx.textWidth(kNoConnection[0], font) > display.safeWidth()) {
+    font = &lgfx::fonts::Font0;  // the same font for both, chosen by the longer words
   }
+  // The other words, whichever were there, go first: the new ones may be
+  // shorter, or fewer.
+  const int16_t width = display.safeWidth();
+  gfx.fillRect(picture_.wordsX() - width / 2, picture_.wordsY(), width, 2 * BootScreen::kWordsLine,
+               boot_art::kGround);
   gfx.setTextDatum(lgfx::textdatum::top_center);
   gfx.setTextColor(kWordsColour, boot_art::kGround);
   for (uint8_t i = 0; i < 2; ++i) {
-    gfx.drawString(kLines[i], picture_.wordsX(), picture_.wordsY() + i * BootScreen::kWordsLine, font);
+    if (lines[i][0] != '\0') {
+      gfx.drawString(lines[i], picture_.wordsX(), picture_.wordsY() + i * BootScreen::kWordsLine, font);
+    }
   }
 }
 

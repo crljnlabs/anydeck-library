@@ -88,15 +88,21 @@ class BootScreen final {
 };
 
 // The own screen the library ships, on the first colour display: the logo as
-// the boot screen leaves it, the wheel still turning, and below it that the
-// device has no connection. It stays until anydeck draws.
+// the boot screen leaves it, the wheel still turning, and below it whether
+// anydeck has the device open (Host.h) - "Anydeck verbunden" when it has but
+// draws nothing here, as for a device without a screen set up, and that there
+// is no connection when it has not. It stays until anydeck draws.
 class WaitingScreen final : public OwnScreen {
  public:
   void begin(Display& display) override;
-  void update() override { picture_.turnWheel(); }
+  void update() override;
 
  private:
+  void drawWords();
+
   BootScreen picture_;
+  Display* display_ = nullptr;
+  bool shownOpened_ = false;
 };
 
 }  // namespace detail

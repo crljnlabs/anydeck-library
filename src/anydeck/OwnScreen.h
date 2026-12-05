@@ -10,7 +10,7 @@ namespace anydeck {
 
 // The device's own screen: shown from the start until the PC's first picture,
 // and again whenever the PC hands the display back. The library ships a
-// waiting screen - the logo and that there is no connection; a firmware can draw anything else - a logo, a clock - by
+// waiting screen - the logo and whether anydeck is connected; a firmware can draw anything else - a logo, a clock - by
 // deriving from this and passing it to Device::setOwnScreen().
 //
 // The events arrive whether the screen is shown or not, so it is up to date
