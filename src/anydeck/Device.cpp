@@ -1,8 +1,10 @@
 #include "Device.h"
 
 #include "DisplayHub.h"
+#include "Host.h"
 
 #include <USB.h>
+#include <atomic>
 #include <esp_heap_caps.h>
 #include <esp_private/startup_internal.h>
 #include <new>
@@ -280,6 +282,12 @@ void Device::loop() {
     activity = analogs_[i]->update() || activity;
   }
 
+  // Unplugged from the computer's side, or reset by it: anydeck has to open
+  // the device anew.
+  if (!tud_mounted()) {
+    detail::setAnydeckOpened(false);
+  }
+
   // Back on its own screen - asked by the PC, or the boot screen over - counts
   // as activity for going to sleep.
   if (displays_ != nullptr && displays_->update(power_ == Power::kAwake)) {
@@ -459,6 +467,8 @@ uint16_t Device::_onGetFeature(uint8_t reportId, uint8_t* buffer, uint16_t lengt
   // turning: the rotation is 0, and what is pending still goes out with the
   // next report.
   if (reportId == kReportInput) {
+    // anydeck asks this once, when it opens the device to keep it (Host.h).
+    detail::setAnydeckOpened(true);
     const uint8_t inputLength = layout_.inputLength();
     if (inputLength == 0 || length < inputLength) {
       return 0;
@@ -669,10 +679,25 @@ void Device::reportOverSerial() {
                 heap_caps_get_free_size(MALLOC_CAP_SPIRAM), heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
   Serial.printf("power: %s, %lu MHz\n", power_ == Power::kSuspended ? "computer asleep" : "awake",
                 static_cast<unsigned long>(getCpuFrequencyMhz()));
+  Serial.printf("anydeck: %s\n", detail::anydeckOpened() ? "has the device open" : "not seen yet");
   if (displays_ != nullptr) {
     displays_->reportOverSerial();
   }
   leds_.reportOverSerial();
 }
+
+// --- whether anydeck has the device open (Host.h) ---------------------------------
+
+namespace detail {
+
+namespace {
+std::atomic<bool> gAnydeckOpened{false};
+}  // namespace
+
+bool anydeckOpened() { return gAnydeckOpened.load(std::memory_order_relaxed); }
+
+void setAnydeckOpened(bool opened) { gAnydeckOpened.store(opened, std::memory_order_relaxed); }
+
+}  // namespace detail
 
 }  // namespace anydeck

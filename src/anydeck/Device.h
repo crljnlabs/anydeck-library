@@ -72,7 +72,7 @@ class Device : public USBHIDDevice {
 
   // What `display` shows while the PC does not draw on it. The first colour
   // display shows the library's waiting screen unless set - the logo and
-  // that there is no connection - the others stay dark;
+  // whether anydeck is connected - the others stay dark;
   // nullptr leaves it dark. One screen object per display. Call before
   // begin().
   void setOwnScreen(Display& display, OwnScreen* screen) {

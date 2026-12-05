@@ -60,7 +60,8 @@ PlatformIO, not flashed: Jonathan tests on the device.
 2. The display glows dimly, then the boot screen plays (see
    docs/tasks/sleep-and-boot-screen.md); without anydeck the waiting screen
    follows: the logo, the wheel still turning, and "Es konnte keine
-   Verbindung aufgebaut werden".
+   Verbindung aufgebaut werden". With anydeck running and the device claimed
+   but no screen set up for it, it says "Anydeck verbunden" instead.
 3. anydeck finds "crljn-board" by "crljn.labs" as the same device as before
    (same serial number), with six keys and one encoder.
 4. Keys and knob reach anydeck; clockwise counts up.
