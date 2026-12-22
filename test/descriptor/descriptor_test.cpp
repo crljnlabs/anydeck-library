@@ -144,5 +144,31 @@ int main() {
   expect(other.inputLength() == 5, "nine keys, two encoders: five bytes");
   expect(other.buttons() == 10 && other.fastButtonBytes() == 2, "nine keys, two encoders: ten buttons");
 
+  // Toggle switches: two with two positions, three with three. The three-way
+  // ones follow as one group, two bits each, values 0 to 2.
+  Layout switches;
+  switches.toggles = 2;
+  switches.threeWays = 3;
+  const uint16_t switchesLength = anydeck::detail::buildDescriptor(switches, out);
+  const uint8_t kThreeWay[] = {0x06, 0x00, 0xFF, 0x09, 0x04, 0xA1, 0x00, 0x05, 0x09, 0x19, 0x03, 0x29, 0x05,
+                               0x15, 0x00, 0x25, 0x02, 0x75, 0x02, 0x95, 0x03, 0x81, 0x22, 0x75, 0x02, 0x95,
+                               0x01, 0x81, 0x03, 0xC0};
+  bool found = false;
+  for (uint16_t i = 0; i + sizeof(kThreeWay) <= switchesLength && !found; ++i) {
+    found = memcmp(out + i, kThreeWay, sizeof(kThreeWay)) == 0;
+  }
+  expect(found, "switches: three-way group, buttons 3-5, logical 0-2, 2 bits each, no preferred state");
+  expect(switches.togglesOffset() == 0 && switches.threeWaysOffset() == 1, "switches: two-way bits, then three-way");
+  expect(switches.inputLength() == 2, "switches: two bytes");
+  expect(switches.buttons() == 5, "switches: five buttons");
+
+  // As many three-way switches as allowed, with everything else at its limit.
+  Layout threeWays = largest;
+  threeWays.toggles = 0;
+  threeWays.threeWays = anydeck::kMaxToggles;
+  const uint16_t threeWaysLength = anydeck::detail::buildDescriptor(threeWays, out);
+  expect(threeWaysLength <= anydeck::kMaxDescriptor, "largest, three-way: descriptor fits its buffer");
+  expect(threeWays.inputLength() <= 63, "largest, three-way: report 0x01 fits 63 bytes");
+
   return failures == 0 ? 0 : 1;
 }

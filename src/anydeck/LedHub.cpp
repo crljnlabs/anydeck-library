@@ -114,6 +114,12 @@ void LedHub::receive(const uint8_t* packet, uint16_t length) {
       }
       heard_ = true;
       return;
+    case kPacketLedLevel:
+      if (length >= 2) {
+        pendingFixed_ = packet[1];
+      }
+      heard_ = true;
+      return;
     case kPacketShow:
       for (uint8_t i = 0; i < groupCount_; ++i) {
         groups_[i]->show();
@@ -210,6 +216,10 @@ void LedHub::update(bool suspended, uint32_t displayMilliamps) {
   if (limit >= 0) {
     budget_.setLimit(static_cast<uint16_t>(limit));
   }
+  const int16_t fixed = pendingFixed_.exchange(-1);
+  if (fixed >= 0) {
+    budget_.setFixed(static_cast<uint8_t>(fixed));
+  }
   if (lights()) {
     budget_.setOwn(source_->ledMilliamps(displayMilliamps));
   }
@@ -280,7 +290,8 @@ void LedHub::update(bool suspended, uint32_t displayMilliamps) {
     all = true;
   }
   for (uint8_t i = 0; i < groupCount_; ++i) {
-    if (groupPending_[i] || all) {
+    // Dimmed LEDs are lit again and again, dithered: see Ws2812Chain.
+    if (groupPending_[i] || all || groups_[i]->dithers()) {
       groupPending_[i] = !groups_[i]->light(level_);
     }
   }

@@ -67,8 +67,9 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 |---|---|---|
 | `anydeck::Key(pin)` | a button that comes back up | tested |
 | `anydeck::RotaryEncoder(pinA, pinB, pinButton)` | quadrature encoder, push button optional (`RotaryEncoder::kNoButton`) | tested |
-| `anydeck::Display(config)` | a colour display on SPI - ST7789, ST7735, ILI9341, ST7796, ILI9488, GC9A01 - or an OLED, SSD1306 or SH1106, on I2C or SPI | tested with an ST7789 |
+| `anydeck::Display(config)` | a colour display on SPI - ST7789, ST7735, ILI9341, ST7796, ILI9488, GC9A01, GC9B72 - or an OLED, SSD1306 or SH1106, on I2C or SPI | tested with an ST7789 |
 | `anydeck::ToggleSwitch(pin)` | a switch that stays where it was put | **untested** |
+| `anydeck::ToggleSwitch({.pin, .otherPin})` | a switch with three positions (ON-OFF-ON): one side, the middle, the other side | **untested** |
 | `anydeck::Potentiometer(pin)` | rotary potentiometer on an ADC pin, absolute dial | **untested** |
 | `anydeck::Fader(pin)` | slide potentiometer on an ADC pin, absolute slider | **untested** |
 | `anydeck::Ws2812(config)` | ring or strip of WS2812, WS2812B, SK6812 (RGB or RGBW) | **untested** |
@@ -85,7 +86,16 @@ panel, with anydeck on macOS. The untested parts follow the contract on paper
 and compile; nobody has plugged one in yet.
 
 Contacts - keys, toggle switches, an encoder's push button - short their pin
-to GND; the library turns on the internal pull-up. An encoder that turns the
+to GND; the library turns on the internal pull-up. A switch with three
+positions has three pins: the middle one to GND, one side to `pin`, the
+other to `otherPin`. anydeck sees one switch that stands at 0, 1 (the middle)
+or 2, with the triggers "side 1", "middle" and "side 2":
+
+```cpp
+anydeck::ToggleSwitch mode({.pin = 12, .otherPin = 13});
+mode.onPosition([](uint8_t position) { /* 0, 1 or 2 */ });
+```
+ An encoder that turns the
 wrong way: swap `pinA` and `pinB`. `Key` and `ToggleSwitch` take a debounce
 time as a second argument, 15 ms when left out.
 
@@ -102,19 +112,58 @@ volume.onButton([](bool pressed) { /* ... */ });
 
 Hand the device every part in its constructor. The order is the order of the
 buttons anydeck sees: first the keys, then the encoders' clicks, then the
-toggle switches, each kind in the order given. Change it and anydeck sees
+toggle switches, then the switches with three positions, each kind in the
+order given. Change it and anydeck sees
 different elements.
 
 The device has to be a global, and the parts can only go into its
 constructor, not into `setup()`: the Arduino core starts USB before `setup()`
 runs, and the PC reads what the device is made of the moment it is plugged in.
 
-One device takes up to 32 keys, 4 encoders, 16 toggle switches, 8
+One device takes up to 32 keys, 4 encoders, 16 toggle switches (with two
+and three positions together), 8
 potentiometers and faders together, 4 displays, 8 LED groups, 4 LED
 matrices, 8 lamps and one power source. More are left out, and the serial log
 says so. Displays, LED groups, matrices and lamps are numbered in the order
 given, each kind on its own; anydeck names them after that number, so keep the
 order.
+
+## What works, and what does not
+
+A list kept up to date with the library: what was tried on a device, what
+the library offers, what the libraries under it could do with a few lines,
+and what does not fit at all. If your part is not here, look for its chip.
+
+### Displays
+
+| | |
+|---|---|
+| **Tried on a device** | ST7789 240 x 280 (the crljn keypad). E-paper: WeAct 2.13" (GDEY0213B74, SSD1680) - the module through GxEPD2 (hardware-tests `epaper-213`); with anydeck: `epaper-213-anydeck` |
+| **In the library, not tried yet** | ST7789 (other sizes), ST7735, ILI9341, ST7796, ILI9488, GC9A01, GC9B72, SSD1306, SH1106 - `Panel::` below. E-paper: 2.13" DEPG0213BN and GDEH0213B73 (Waveshare V2), 2.9" GDEY029T94, 1.54" GDEY0154D67, 4.2" GDEY042T81 - `EPaperPanel::` below |
+| **LovyanGFX drives it, the library does not offer it yet** | on SPI: ILI9163, ILI9225, ILI9342, ILI9486, HX8357, GC9107, GC9307, ST7789P3, SSD1351 and SSD1331 (colour OLEDs), SSD1327 (grey OLED), ST7565 (one-bit LCD), Sharp memory LCD. Each is a few lines in `makePanel()` (`Display.cpp`) |
+| **GxEPD2 drives it, the library does not offer it yet** | further black and white e-papers (2.66", 2.7", 3.7", 5.83", 7.5"): a line each in `makeEPaperDriver()` (`EPaperDriver.cpp`). Three-colour e-papers (red or yellow) need anydeck's pixel format 3 as well |
+| **Does not fit** | Parallel RGB panels (ST7701S, the 480 x 480 and 4" to 7" ESP32-S3 boards), 8-bit parallel shields made for an Arduino Uno, QSPI AMOLEDs (RM67162, SH8601, CO5300) and MIPI-DSI: the library drives SPI and I2C only. HDMI and LVDS panels |
+| **Touch** | not yet - neither resistive (XPT2046, on the red 2.8" ILI9341 boards) nor capacitive (CST816, FT6x36, GT911). LovyanGFX has drivers for all of them |
+
+### Inputs
+
+Keys, rotary encoders, toggle switches with two or three positions,
+potentiometers and faders need no driver: a GPIO each, an ADC pin for the
+analog ones (on an ESP32-S3 GPIO 1 to 20). Not yet: an analog joystick
+(anydeck knows joysticks, the library has no part for one), a key matrix
+(keys sharing pins), port expanders on I2C (MCP23017, PCF8574).
+
+### LEDs
+
+| | |
+|---|---|
+| **In the library** | WS2812, WS2812B, WS2811 (12 V strips, the same signal; `.order` when the colours come out swapped), SK6812 RGB and RGBW, MAX7219 matrices, HUB75 panels, single LEDs and RGB LEDs on GPIOs |
+| **Does not fit yet** | LEDs with a clock line (APA102, SK9822, HD107S), WS2801, seven-segment drivers (TM1637, TM1638, HT16K33). A new chip is a class deriving from `LedGroup` |
+
+### Sound
+
+Nothing yet. A speaker on an I2S amplifier (MAX98357A) works from a sketch of
+your own next to the library.
 
 ## Displays
 
@@ -149,6 +198,7 @@ which PlatformIO fetches with it.
 | `kSt7796` | 3.5" to 4": 320 x 480 | **untested** |
 | `kIli9488` | 3.5": 320 x 480 | **untested** |
 | `kGc9a01` | round 1.28": 240 x 240 | **untested** |
+| `kGc9b72` | round 2.1": 360 x 360 | **untested** |
 | `kSsd1306` | OLED 0.91" and 0.96": 128 x 32, 128 x 64 | **untested** |
 | `kSh1106` | OLED 1.3": 128 x 64 | **untested** |
 
@@ -196,6 +246,34 @@ Upside down: `.rotation = 2`. Two OLEDs on the same two pins need different
 addresses. The library takes I2C port 1 for them, so `Wire` on port 0 stays
 free - for an INA219, say, on pins of its own. An OLED gets no waiting screen
 and no boot screen: both are made for a colour display.
+
+### E-paper
+
+Black and white, and the picture stays without power. anydeck paints it in
+one bit, as an OLED, and knows it is an e-paper: it sends a picture no
+sooner than the last refresh can be over and asks for a full refresh now and
+then; in between the library refreshes only what changed (about half a
+second, without the flicker). The driver is GxEPD2's, so `EPaper` is a class
+of its own:
+
+```cpp
+anydeck::EPaper paper({
+    .panel = anydeck::EPaperPanel::kGdey0213b74,  // WeAct 2.13", the name on the ribbon
+    .pins = {.clock = 43, .data = 44, .cs = 3, .dc = 2, .reset = 1, .busy = 4},
+    .rotation = 1,  // landscape, 250 wide
+});
+```
+
+- **8 pins** (BUSY, RES, D/C, CS, SCL, SDA, GND, VCC - WeAct's modules): as
+  above, VCC on 3V3.
+- **9 pins** (Waveshare's newer modules, with PWR): `.power` names the pin;
+  the library drives it high. Waveshare's BS switch stays on 4-line SPI.
+- **No RES pin** (tied to the board's reset): `.reset = -1`.
+
+It needs SPI pins of its own - no other display may share them - and gets
+neither a boot screen nor an own screen: while the PC does not draw, the
+glass keeps what it showed. A refresh holds up the loop; keys are read again
+after it, and the PC's packets keep coming in meanwhile.
 
 ### When a module differs from its kind
 

@@ -15,7 +15,7 @@ namespace anydeck {
 // report; these limits keep both well inside.
 constexpr uint8_t kMaxKeys = 32;
 constexpr uint8_t kMaxEncoders = 4;
-constexpr uint8_t kMaxToggles = 16;
+constexpr uint8_t kMaxToggles = 16;  // with two positions and three together
 constexpr uint8_t kMaxAnalogs = 8;
 constexpr uint8_t kMaxDisplays = 4;
 // Lamps the PC writes as output reports of their own (Lamp, RgbLamp).
@@ -57,6 +57,9 @@ struct Layout {
   uint8_t encoders = 0;
   bool encoderHasButton[kMaxEncoders] = {};
   uint8_t toggles = 0;
+  // Toggle switches with three positions: a 2-bit value each, after the
+  // two-position ones.
+  uint8_t threeWays = 0;
   uint8_t analogs = 0;
   uint8_t analogUsage[kMaxAnalogs] = {};
   // Output report 0x20: a display, LED groups or LED matrices.
@@ -67,7 +70,8 @@ struct Layout {
   bool ledPower = false;
 
   // Buttons are numbered in the descriptor's order: the keys, then the
-  // encoders' clicks, then the toggle switches. Bit n of the fast-buttons
+  // encoders' clicks, then the toggle switches, then the three-position
+  // switches - one button number each. Bit n of the fast-buttons
   // report stands for button n + 1.
   uint8_t buttons() const;
   uint8_t encoderButtons() const;
@@ -80,6 +84,7 @@ struct Layout {
   uint8_t keysOffset() const { return 0; }
   uint8_t encoderOffset(uint8_t encoder) const;  // its click byte, or its turn when it has none
   uint8_t togglesOffset() const;
+  uint8_t threeWaysOffset() const;  // two bits each, four to a byte
   uint8_t analogOffset(uint8_t analog) const;
 
   // Bytes of lamp n's output report after its id.

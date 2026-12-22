@@ -33,7 +33,10 @@ uint8_t writeDisplayEntry(const DisplayEntry& entry, uint8_t* out) {
   *at++ = entry.flags;
   at = put16(at, entry.keepKb);
   *at++ = entry.shape;
-  at += 4;  // refresh flags and times: 0, a picture shows at once
+  *at++ = entry.refresh;
+  *at++ = entry.fullTenths;
+  *at++ = entry.partialTenths;
+  *at++ = entry.partialsBeforeFull;
   put16(at, entry.light);
   const uint8_t length = entry.length < 5 ? 5 : (entry.length > sizeof(all) ? sizeof(all) : entry.length);
   memcpy(out, all, length);

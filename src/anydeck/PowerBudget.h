@@ -74,6 +74,12 @@ class PowerBudget {
 
   // Packet 0x12: mA, 0 for none, kOwnLimit for the device's own.
   void setLimit(uint16_t milliamps);
+  // Packet 0x13: how far anydeck dims the LEDs on purpose, 0..255 (255: not
+  // at all) - fixed for a whole setting, so that its brightest moment fits
+  // the limit. What it leaves is what the estimate counts; the device's own
+  // dimming only steps in when that is still too much.
+  void setFixed(uint8_t level) { fixed_ = level; }
+  uint8_t fixed() const { return fixed_; }
   // The limit in force, mA; 0: none.
   uint16_t limit() const { return limit_; }
   uint16_t own() const { return own_; }
@@ -87,8 +93,9 @@ class PowerBudget {
   // level down an eighth; each one well within lets it come back slowly.
   void measure(int32_t milliamps, uint16_t millivolts, uint16_t lowMillivolts);
 
-  // How bright the LEDs may be, 0..255: the lowest of the estimate's, the
-  // voltage's and the measured current's.
+  // How bright the LEDs may be, 0..255: anydeck's fixed level, dimmed
+  // further by the estimate's, and the lowest of that, the voltage's and the
+  // measured current's.
   uint8_t level() const;
   uint8_t reasons() const;
   // What the LEDs would draw undimmed: the estimate, or the measured current
@@ -113,6 +120,7 @@ class PowerBudget {
  private:
   uint16_t own_ = 0;
   uint16_t limit_ = 0;
+  uint8_t fixed_ = 255;
   bool ownLimit_ = true;  // the limit in force is own_
   uint32_t estimate_ = 0;  // the highest of the two periods
   uint32_t peak_ = 0;      // the highest in this period

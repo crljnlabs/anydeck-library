@@ -24,6 +24,8 @@ namespace detail {
 constexpr uint8_t kPacketLedColours = 0x10;
 constexpr uint8_t kPacketLedFill = 0x11;
 constexpr uint8_t kPacketPowerLimit = 0x12;
+// How far anydeck dims the LEDs on purpose, one byte 0..255 (PowerBudget).
+constexpr uint8_t kPacketLedLevel = 0x13;
 
 // What a WS2812's colour draws at full brightness, per colour, in mA - the
 // estimate the device contract names.

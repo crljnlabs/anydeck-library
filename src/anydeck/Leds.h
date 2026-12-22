@@ -83,6 +83,9 @@ class LedGroup {
   // How long writing every LED takes, ms - told to anydeck when longer than
   // a picture at 30 a second.
   virtual uint16_t writeMs() const { return 0; }
+  // Whether the last write was dithered: then the hub writes again as soon
+  // as it can, so that each LED shows its in-between value on average.
+  virtual bool dithers() const { return false; }
 
  private:
   friend class detail::LedHub;
@@ -128,12 +131,16 @@ class Ws2812Chain {
   bool write(const uint8_t* colours, ColourOrder order, uint8_t level);
   // How long writing that many LEDs takes, ms: about 30 µs an RGB LED.
   static uint16_t writeMs(uint32_t leds, uint8_t bytesPerLed);
+  // Whether the last write left a value between two steps, see write().
+  bool dithering() const { return dithering_; }
 
  private:
   int8_t pin_ = -1;
   uint32_t leds_ = 0;
   uint8_t bytesPerLed_ = 3;
   void* symbols_ = nullptr;  // rmt_data_t, in internal RAM: the RMT reads it while sending
+  uint8_t* rests_ = nullptr;  // per value, what dimming left over last time, in 1/255
+  bool dithering_ = false;
   bool begun_ = false;
 };
 
@@ -164,6 +171,7 @@ class Ws2812 : public LedGroup {
   bool beginChip() override;
   bool writeChip(const uint8_t* colours, uint8_t level) override;
   uint16_t writeMs() const override { return detail::Ws2812Chain::writeMs(config_.count, bytesPerLed()); }
+  bool dithers() const override { return chain_.dithering(); }
 
  private:
   Ws2812Config config_;

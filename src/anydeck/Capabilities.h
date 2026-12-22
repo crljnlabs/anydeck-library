@@ -33,6 +33,9 @@ constexpr uint8_t kPixelFormatOneBit = 2;
 // Bit 5: puts pieces together. Bit 6: reads QOI565. Bit 7: keeps pictures.
 constexpr uint8_t kFlagDimmable = 1u << 0;
 constexpr uint8_t kFlagPainted = 1u << 1;
+// Byte 16 of a display entry.
+constexpr uint8_t kRefreshEPaper = 1u << 0;
+constexpr uint8_t kRefreshPartial = 1u << 1;
 constexpr uint8_t kFlagPieces = 1u << 5;
 constexpr uint8_t kFlagPacks = 1u << 6;
 constexpr uint8_t kFlagKeeps = 1u << 7;
@@ -74,7 +77,12 @@ struct DisplayEntry {
   uint8_t flags = 0;
   uint16_t keepKb = 0;
   uint8_t shape = kShapeRectangle;
-  // bytes 16 to 19, the refresh of an e-paper, are 0: shows a picture at once
+  // Bytes 16 to 19, an e-paper's refresh; all 0 for a display that shows a
+  // picture at once.
+  uint8_t refresh = 0;             // bit 0 e-paper, bit 1 partial refresh
+  uint8_t fullTenths = 0;          // a full refresh, tenths of a second
+  uint8_t partialTenths = 0;       // a partial one
+  uint8_t partialsBeforeFull = 0;  // 0: anydeck's choice
   uint16_t light = 0xFFFF;  // the colour of a light pixel, for pixel format 2
   uint8_t length = 22;
 };

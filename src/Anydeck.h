@@ -23,6 +23,7 @@
 #include "anydeck/AnalogInput.h"
 #include "anydeck/Device.h"
 #include "anydeck/Display.h"
+#include "anydeck/EPaper.h"
 #include "anydeck/Hub75Matrix.h"
 #include "anydeck/Key.h"
 #include "anydeck/Lamp.h"

@@ -38,6 +38,8 @@ constexpr uint8_t kPacketClear = 0x06;
 constexpr uint8_t kPacketPiece = 0x07;
 constexpr uint8_t kPacketKeep = 0x0A;
 constexpr uint8_t kPacketPaint = 0x0D;
+// The next "show" refreshes an e-paper completely (EPaper).
+constexpr uint8_t kPacketRefreshFully = 0x0E;
 
 class PaintedPicture {
  public:

@@ -138,9 +138,15 @@ bool Ws2812Chain::begin(int8_t pin, uint32_t leds, uint8_t bytesPerLed) {
   bytesPerLed_ = bytesPerLed;
   const size_t symbols = leds * bytesPerLed * 8 + 1;
   symbols_ = allocate(symbols * sizeof(rmt_data_t));
-  if (symbols_ == nullptr) {
+  rests_ = static_cast<uint8_t*>(allocate(leds * bytesPerLed));
+  if (symbols_ == nullptr || rests_ == nullptr) {
+    free(symbols_);
+    free(rests_);
+    symbols_ = nullptr;
+    rests_ = nullptr;
     return false;
   }
+  memset(rests_, 0, leds * bytesPerLed);
   if (!rmtInit(pin_, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, kTickHz)) {
     free(symbols_);
     symbols_ = nullptr;
@@ -159,6 +165,19 @@ bool Ws2812Chain::write(const uint8_t* colours, ColourOrder order, uint8_t level
   if (busy()) {
     return false;
   }
+  // Dimmed, a value mostly falls between two steps - and dim, those steps
+  // are coarse: a purple at a tenth of a strip's power is red 1, green 0,
+  // blue 3, and shows blue (Jonathan, 13.11.). So each write takes the step
+  // below or above, carrying what is left over to the next one: written
+  // again and again, as fast as the chain goes, each colour is on average
+  // what it should be. Under a quarter step it stays off - so rare a blink
+  // would flicker.
+  const bool dither = level < 255;
+  if (!dither && dithering_) {
+    memset(rests_, 0, leds_ * bytesPerLed_);
+  }
+  bool between = false;
+  uint8_t* rest = rests_;
   auto* symbol = static_cast<rmt_data_t*>(symbols_);
   const uint8_t* places = kOrders[static_cast<uint8_t>(order) % 6];
   for (uint32_t led = 0; led < leds_; ++led) {
@@ -167,9 +186,19 @@ bool Ws2812Chain::write(const uint8_t* colours, ColourOrder order, uint8_t level
       // A chip of one colour takes its byte as it is; white comes last.
       const uint8_t from = bytesPerLed_ >= 3 && n < 3 ? places[n] : n;
       uint8_t value = colour[from];
-      if (level < 255) {
-        value = static_cast<uint8_t>((static_cast<uint16_t>(value) * level) / 255);
+      if (dither) {
+        const uint16_t exact = static_cast<uint16_t>(value) * level;  // in 1/255 steps
+        if (exact < 255 / 4) {
+          value = 0;
+          *rest = 0;
+        } else {
+          const uint16_t carried = exact + *rest;
+          value = static_cast<uint8_t>(carried / 255);
+          *rest = static_cast<uint8_t>(carried % 255);
+          between = between || *rest != 0;
+        }
       }
+      ++rest;
       for (uint8_t bit = 0x80; bit != 0; bit >>= 1) {
         const bool one = (value & bit) != 0;
         symbol->level0 = 1;
@@ -185,6 +214,7 @@ bool Ws2812Chain::write(const uint8_t* colours, ColourOrder order, uint8_t level
   symbol->level1 = 0;
   symbol->duration1 = kLatchTicks;
   ++symbol;
+  dithering_ = between;
   return rmtWriteAsync(pin_, static_cast<rmt_data_t*>(symbols_), symbol - static_cast<rmt_data_t*>(symbols_));
 }
 

@@ -139,6 +139,7 @@ class Device : public USBHIDDevice {
   Key* keys_[kMaxKeys] = {};
   RotaryEncoder* encoders_[kMaxEncoders] = {};
   ToggleSwitch* toggles_[kMaxToggles] = {};
+  ToggleSwitch* threeWays_[kMaxToggles] = {};
   detail::AnalogInput* analogs_[kMaxAnalogs] = {};
   // The displays, made by add(Display&): null on a device without one, which
   // then carries none of the display code (Displays.h).

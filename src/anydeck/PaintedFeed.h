@@ -28,7 +28,7 @@ class PaintedFeed final : public Feed {
   uint32_t dropped() const override { return picture_.dropped(); }
 
  private:
-  void push();
+  void push(bool full);
 
   Display* display_ = nullptr;
   uint32_t bytes_ = 0;
@@ -38,6 +38,7 @@ class PaintedFeed final : public Feed {
   // Written by the USB task under lock_.
   PaintedPicture picture_;
   bool fresh_ = false;
+  bool fullPending_ = false;  // an e-paper: the next "show" refreshes all of it
   int16_t brightnessPending_ = -1;
   bool ownScreenPending_ = false;
   portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
@@ -47,6 +48,7 @@ class PaintedFeed final : public Feed {
   bool held_ = false;
   bool pushAll_ = false;
   bool everShown_ = false;
+  bool fullNext_ = true;  // an e-paper's first picture is a full refresh
 };
 
 }  // namespace detail

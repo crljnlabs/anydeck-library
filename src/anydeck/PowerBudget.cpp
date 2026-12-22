@@ -114,14 +114,17 @@ uint8_t PowerBudget::levelFor(uint32_t needed, uint16_t limit) {
 }
 
 uint8_t PowerBudget::level() const {
-  uint8_t level = levelFor(estimate_, limit_);
+  // The estimate is undimmed; what counts against the limit is what is left
+  // after anydeck's own fixed dimming.
+  uint8_t level = static_cast<uint8_t>(
+      static_cast<uint32_t>(fixed_) * levelFor(estimate_ * fixed_ / 255, limit_) / 255);
   level = voltageLevel_ < level ? voltageLevel_ : level;
   return currentLevel_ < level ? currentLevel_ : level;
 }
 
 uint8_t PowerBudget::reasons() const {
   uint8_t reasons = 0;
-  if (levelFor(estimate_, limit_) < 255) {
+  if (levelFor(estimate_ * fixed_ / 255, limit_) < 255) {
     reasons |= kReasonEstimated;
   }
   if (voltageLevel_ < 255) {

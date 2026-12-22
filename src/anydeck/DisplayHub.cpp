@@ -111,6 +111,9 @@ void DisplayHub::printSizes() const {
 }
 
 void DisplayHub::showOwnScreen(Display& display) {
+  if (display.ePaper()) {
+    return;  // the glass keeps what it showed: there is no own screen
+  }
   if (display.ownScreen_ != nullptr) {
     display.ownScreen_->begin(display);
   } else {
@@ -301,6 +304,14 @@ void DisplayHub::describe(CapabilityList& list) const {
       entry.pixelFormat = kPixelFormatOneBit;
       entry.flags = static_cast<uint8_t>(kFlagPainted | dimmable);
       entry.light = config.lightColour;
+      if (const EPaperDriver* paper = display.ePaperDriver()) {
+        // Rounded up: anydeck waits at least this long between pictures.
+        const auto tenths = [](uint16_t ms) { return static_cast<uint8_t>(ms / 100 + 1 > 255 ? 255 : ms / 100 + 1); };
+        entry.refresh = static_cast<uint8_t>(kRefreshEPaper | (paper->partial() ? kRefreshPartial : 0));
+        entry.fullTenths = tenths(paper->fullMs());
+        entry.partialTenths = tenths(paper->partialMs());
+        entry.partialsBeforeFull = display.partialsBeforeFull_;
+      }
       entry.length = 22;
     } else {
       // Mandatory fields first, then the optional ones in a fixed order, up
