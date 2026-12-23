@@ -194,6 +194,10 @@ void Device::begin() {
   if (leftOut_ > 0) {
     Serial.printf("anydeck: %u parts left out - more than one device takes\n", leftOut_);
   }
+  uint8_t firmware[detail::kEntryPayloadBytes];
+  if (identity_.firmware != nullptr && detail::writeFirmwareEntry(identity_.firmware, firmware, sizeof(firmware)) == 0) {
+    Serial.println("anydeck: what the firmware is cannot be reported - not from ANYDECK_FIRMWARE, or too long");
+  }
 
   if (displays_ != nullptr) {
     displays_->begin();
@@ -525,6 +529,13 @@ uint16_t Device::capabilities(uint8_t* buffer, uint16_t length) const {
   }
   leds_.describeMatrices(list);
   leds_.describeGroups(list);
+  // Last, so that a device with little to say still has its displays on the
+  // first page, where an anydeck that reads only that one looks.
+  uint8_t firmware[detail::kEntryPayloadBytes];
+  const uint8_t said = detail::writeFirmwareEntry(identity_.firmware, firmware, sizeof(firmware));
+  if (said > 0) {
+    list.add(detail::kEntryFirmware, firmware, said);
+  }
   return list.page(capabilityPage_, buffer, length);
 }
 
