@@ -275,6 +275,10 @@ neither a boot screen nor an own screen: while the PC does not draw, the
 glass keeps what it showed. A refresh holds up the loop; keys are read again
 after it, and the PC's packets keep coming in meanwhile.
 
+The driver comes along by itself, nothing to install. It is under the GPL 3,
+which matters once you pass the finished firmware on: [Licenses](#licenses).
+The compiler says so too when a sketch makes an `EPaper`.
+
 ### When a module differs from its kind
 
 ```cpp
@@ -543,6 +547,52 @@ Build one without a project of your own:
 ```bash
 pio ci examples/Keypad --lib . --project-conf examples/platformio.ini
 ```
+
+## Licenses
+
+This library is under the MIT license: use it, change it, sell what you build
+with it. A finished firmware also contains the work of others, and their
+licenses count as soon as you **pass the firmware on** - as a `.bin` to
+download, or on a device you sell or give away. What you build for yourself
+asks for nothing.
+
+| In the firmware | License | When |
+|---|---|---|
+| anydeck-library | MIT | always |
+| Arduino core for the ESP32 | LGPL 2.1 or later | always |
+| ESP-IDF, TinyUSB (in the core) | Apache 2.0, MIT | always |
+| LovyanGFX | MIT and BSD 2-clause | always, nearly all of it only with a `Display` |
+| **GxEPD2** | **GPL 3** | only with an `EPaper` |
+| Adafruit GFX, Adafruit BusIO | BSD, MIT | only with an `EPaper` |
+| ESP32-HUB75-MatrixPanel-DMA | MIT | only with a `Hub75Matrix` |
+
+PlatformIO downloads and compiles GxEPD2 for every sketch, but the linker
+leaves it out of a firmware without an `EPaper`: the GPL does not reach that
+firmware.
+
+**Without an e-paper**, when you pass the firmware on:
+
+1. Put the license texts of the parts above next to it.
+2. Say that it contains the Arduino core, and let whoever gets it swap that
+   part for a changed one (LGPL). The simple way: publish your project, with
+   the versions you built with. Your own code keeps the license you choose.
+
+**With an e-paper**, all of the above, and the firmware as a whole goes under
+the GPL 3:
+
+1. Put your project under the GPL 3, or a license that goes with it, such as
+   MIT, and add the GPL 3's text.
+2. Publish the source of exactly the version you pass on, with everything it
+   takes to build it: your code, `platformio.ini`, the versions of the
+   libraries.
+3. On a device you sell or give away: say how to put a changed firmware on it.
+
+The compiler reminds you: a sketch that makes an `EPaper` gets a warning that
+names GxEPD2 and the GPL 3. It is only a reminder, the build goes on. To turn
+it off: `-Wno-attribute-warning` in `build_flags`. The Arduino IDE shows it
+only with compiler warnings switched on in its settings.
+
+This is a summary by the people who wrote the library, not legal advice.
 
 ## Notes for developers
 

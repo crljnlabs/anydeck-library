@@ -61,6 +61,13 @@ class EPaperDriver {
 };
 
 // Null when there is no memory for it.
+//
+// The attribute makes the compiler say so where a sketch makes an EPaper, and
+// only there: a sketch without one compiles without a word, and its firmware
+// has no GxEPD2 in it. The build goes on either way.
+__attribute__((warning(
+    "this firmware contains GxEPD2, the e-paper driver, which is under the GPL 3. Nothing to do while you keep it to "
+    "yourself; before you pass the firmware on, read \"Licenses\" in the anydeck library's README.md")))
 EPaperDriver* makeEPaperDriver(EPaperPanel panel, int8_t cs, int8_t dc, int8_t reset, int8_t busy);
 
 }  // namespace detail
