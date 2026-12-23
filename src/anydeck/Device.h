@@ -10,6 +10,7 @@
 #include "AnalogInput.h"
 #include "Display.h"
 #include "Displays.h"
+#include "Firmware.h"
 #include "Key.h"
 #include "Lamp.h"
 #include "Layout.h"
@@ -39,6 +40,9 @@ struct Identity {
   // While the computer sleeps, a key or a turn wakes it - if the computer
   // allows it, which it decides when it goes to sleep.
   bool canWakeComputer = false;
+  // What this firmware is, so anydeck picks the right file and knows about
+  // updates: ANYDECK_FIRMWARE(...), see Firmware.h. nullptr says nothing.
+  const char* firmware = nullptr;
 };
 
 // The device as anydeck sees it.

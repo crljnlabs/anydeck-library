@@ -21,6 +21,7 @@ constexpr uint8_t kEntryDeviceInfo = 0x01;
 constexpr uint8_t kEntryDisplay = 0x02;
 constexpr uint8_t kEntryMore = 0x04;
 constexpr uint8_t kEntryLedGroup = 0x05;
+constexpr uint8_t kEntryFirmware = 0x06;
 
 constexpr uint8_t kProtocolVersion = 1;
 
@@ -54,6 +55,9 @@ constexpr uint8_t kLedShapeRing = 1;
 // The longest answer: a feature report of 64 bytes with its id goes through
 // any USB stack, a longer one does not.
 constexpr uint16_t kPageBytes = 63;
+// What one entry's payload may hold: a page less its type, its length and the
+// "more" after it.
+constexpr uint8_t kEntryPayloadBytes = 58;
 // Pages the PC reads at most.
 constexpr uint8_t kMaxPages = 16;
 

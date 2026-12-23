@@ -29,6 +29,9 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
   vendor-defined, so no operating system takes the device for a keyboard and
   nothing it sends types into a window; standard usages inside, so anydeck
   recognises each element.
+- **What the firmware is**, if you say so: the device, the board, the circuit
+  board's revision and the version, for updates through anydeck
+  ([Updates through anydeck](#updates-through-anydeck)).
 - **Input report `0x01`:** keys, encoder clicks and turns, toggle switches and
   analog values, sent when something changes, and answered when the PC asks
   where everything stands.
@@ -274,6 +277,10 @@ It needs SPI pins of its own - no other display may share them - and gets
 neither a boot screen nor an own screen: while the PC does not draw, the
 glass keeps what it showed. A refresh holds up the loop; keys are read again
 after it, and the PC's packets keep coming in meanwhile.
+
+The driver comes along by itself, nothing to install. It is under the GPL 3,
+which matters once you pass the finished firmware on: [Licenses](#licenses).
+The compiler says so too when a sketch makes an `EPaper`.
 
 ### When a module differs from its kind
 
@@ -544,6 +551,106 @@ Build one without a project of your own:
 pio ci examples/Keypad --lib . --project-conf examples/platformio.ini
 ```
 
+## Updates through anydeck
+
+anydeck installs firmware from the releases of a GitHub repository, or from a
+file. Nothing here is required: a firmware that says nothing about itself is
+installed just the same, the user then picks the file from the release.
+
+**Say what the firmware is.** anydeck then picks the right file by itself,
+shows the installed version and says when there is a newer one:
+
+```cpp
+Anydeck device({
+    .manufacturer = "me",
+    .product = "my-pad",
+    //                            device    board           revision version
+    .firmware = ANYDECK_FIRMWARE("my-pad", "s3-supermini", "1.0.0", "1.2.0"),
+}, play, next, volume);
+```
+
+- **device:** what the firmware is for. Keep it the same in every version.
+- **board:** the ESP32 board, its chip first: `s3-supermini` (4 MB flash, 2 MB
+  PSRAM), `s3-n16r8` (16 MB, 8 MB).
+- **revision:** of the circuit board the ESP32 sits on. Raise it when keys or
+  displays move to other pins. Start with `1.0.0`, or `0.0.1` for a prototype.
+- **version:** of the firmware.
+
+Leave out what you do not want to say with `""`. The four are in the `.bin` as
+text, and the device reports them over USB.
+
+**Name the files** in the release, one for each board, always with the
+revision:
+
+```
+<device>_<board>_rev<revision>.bin
+
+my-pad_s3-supermini_rev1.0.0.bin
+my-pad_s3-n16r8_rev1.0.0.bin
+```
+
+Lower case letters, digits, dots and hyphens; `_` separates the parts. The
+version is the release's tag (`v1.2.0`), not part of the name. Each file is a
+full image - bootloader, partition table and program - so it also works on an
+empty board. PlatformIO builds it as `firmware.factory.bin`;
+`tools/firmware_file.py` gives it its name, and with `--release` makes the
+GitHub release:
+
+```bash
+pio run
+python3 .pio/libdeps/mydevice/anydeck/tools/firmware_file.py --release
+```
+
+Files with other names work too. anydeck then looks inside them, and shows a
+list when it still cannot tell. A firmware without this library can say the
+same four: `docs/device-protocol.md` in the anydeck repository, entry `0x06`.
+
+## Licenses
+
+This library is under the MIT license: use it, change it, sell what you build
+with it. A finished firmware also contains the work of others, and their
+licenses count as soon as you **pass the firmware on** - as a `.bin` to
+download, or on a device you sell or give away. What you build for yourself
+asks for nothing.
+
+| In the firmware | License | When |
+|---|---|---|
+| anydeck-library | MIT | always |
+| Arduino core for the ESP32 | LGPL 2.1 or later | always |
+| ESP-IDF, TinyUSB (in the core) | Apache 2.0, MIT | always |
+| LovyanGFX | MIT and BSD 2-clause | always, nearly all of it only with a `Display` |
+| **GxEPD2** | **GPL 3** | only with an `EPaper` |
+| Adafruit GFX, Adafruit BusIO | BSD, MIT | only with an `EPaper` |
+| ESP32-HUB75-MatrixPanel-DMA | MIT | only with a `Hub75Matrix` |
+
+PlatformIO downloads and compiles GxEPD2 for every sketch, but the linker
+leaves it out of a firmware without an `EPaper`: the GPL does not reach that
+firmware.
+
+**Without an e-paper**, when you pass the firmware on:
+
+1. Put the license texts of the parts above next to it.
+2. Say that it contains the Arduino core, and let whoever gets it swap that
+   part for a changed one (LGPL). The simple way: publish your project, with
+   the versions you built with. Your own code keeps the license you choose.
+
+**With an e-paper**, all of the above, and the firmware as a whole goes under
+the GPL 3:
+
+1. Put your project under the GPL 3, or a license that goes with it, such as
+   MIT, and add the GPL 3's text.
+2. Publish the source of exactly the version you pass on, with everything it
+   takes to build it: your code, `platformio.ini`, the versions of the
+   libraries.
+3. On a device you sell or give away: say how to put a changed firmware on it.
+
+The compiler reminds you: a sketch that makes an `EPaper` gets a warning that
+names GxEPD2 and the GPL 3. It is only a reminder, the build goes on. To turn
+it off: `-Wno-attribute-warning` in `build_flags`. The Arduino IDE shows it
+only with compiler warnings switched on in its settings.
+
+This is a summary by the people who wrote the library, not legal advice.
+
 ## Notes for developers
 
 - `test/descriptor` checks the generated report descriptor on a PC, no board
@@ -554,6 +661,8 @@ pio ci examples/Keypad --lib . --project-conf examples/platformio.ini
   and their pages, the LED packets into a group's buffer, painting a matrix,
   the power estimate and the dimming, where a matrix's pixels sit. Its
   expected bytes come from anydeck's virtual device.
+- `test/firmware` checks what a firmware says about itself, as the text in the
+  `.bin` and as the capability entry.
 - `test/slim` checks that a firmware without a display carries no display
   code: `python3 test/slim/check_slim.py` builds Knobs and Keypad and reads
   their symbols. The device reaches its displays only through `Displays`,
