@@ -22,6 +22,7 @@ constexpr uint8_t kEntryDisplay = 0x02;
 constexpr uint8_t kEntryMore = 0x04;
 constexpr uint8_t kEntryLedGroup = 0x05;
 constexpr uint8_t kEntryFirmware = 0x06;
+constexpr uint8_t kEntryPlaces = 0x07;  // Places.h
 
 constexpr uint8_t kProtocolVersion = 1;
 
@@ -115,7 +116,8 @@ uint8_t writeLedGroupEntry(const LedGroupEntry& entry, uint8_t* out);
 class CapabilityList {
  public:
   void clear() { length_ = 0; }
-  // False when the list is full: the entry is left out.
+  // False when the list is full, or longer than the PC reads: the entry is
+  // left out.
   bool add(uint8_t type, const uint8_t* payload, uint8_t length);
 
   // Page `number` as the device answers it: its entries, then "more" with the
@@ -124,7 +126,9 @@ class CapabilityList {
   uint16_t page(uint8_t number, uint8_t* out, uint16_t room) const;
   uint8_t pages() const;
 
-  static constexpr uint16_t kCapacity = 512;
+  // Every page full, which no list quite reaches: a device with every part
+  // the library takes, each with its place, needs about 800 bytes.
+  static constexpr uint16_t kCapacity = 960;
 
  private:
   // Where page `number` starts and ends in bytes_; false if there is none.

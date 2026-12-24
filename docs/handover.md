@@ -99,6 +99,21 @@ Anydeck device(identity, key1, ring, strip, matrix, lamp, mood, power);
 - `test/leds` checks the entries, the pages, the packets, the painting and
   the dimming on the Mac; the command is at the top of the file.
 
+## Places
+
+- `part.at(column, row, {.width, .height, .turns})` wraps a part where it is
+  handed to `Device`; `Places` writes capability entries `0x07` from it, after
+  all others. The protocol is section 5 of anydeck's `docs/device-protocol.md`.
+- A part is named there as anydeck names it: by its report id and usage, with
+  the `#n` where two share both. `Places` asks the same `Layout` the report
+  descriptor is made from, so the two cannot drift apart.
+- The capability buffer is 960 bytes. The largest device the library can be,
+  with a size on every part, does not fit its places in 16 pages; what is left
+  out is counted and said on serial.
+- `test/places` checks the entries and writes the bytes that anydeck's
+  `backend/tests/test_places.py` reads with its own reader. Whoever changes the
+  entry copies them over again.
+
 ## Follow-ups
 
 - anydeck's `docs/device-protocol.md` names the stress build

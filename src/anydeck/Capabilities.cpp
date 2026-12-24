@@ -65,6 +65,11 @@ bool CapabilityList::add(uint8_t type, const uint8_t* payload, uint8_t length) {
   bytes_[length_++] = length;
   memcpy(bytes_ + length_, payload, length);
   length_ += length;
+  uint16_t from = 0, to = 0;
+  if (span(kMaxPages, from, to)) {
+    length_ = static_cast<uint16_t>(length_ - length - 2);
+    return false;
+  }
   return true;
 }
 

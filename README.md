@@ -37,6 +37,8 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
   where everything stands.
 - **The capability report `0x10`:** what the descriptor cannot say - the
   displays, their size, rotation, corners and whether they dim.
+- **Where the parts sit**, if you say so: anydeck shows the device the way it
+  is built ([Where the parts sit](#where-the-parts-sit)).
 - **Fast buttons, report `0x11`:** the PC picks, button by button, between
   normal debouncing and reporting the first edge at once. The device keeps the
   setting in flash.
@@ -86,7 +88,8 @@ Plug it in and anydeck finds two keys and an encoder that can be pressed.
 
 Tested means: on the crljn keypad, six keys, one encoder and a 1.69" ST7789
 panel, with anydeck on macOS. The untested parts follow the contract on paper
-and compile; nobody has plugged one in yet.
+and compile; nobody has plugged one in yet. Where the parts sit is checked
+byte for byte against anydeck's reader on a PC, not yet on a device.
 
 Contacts - keys, toggle switches, an encoder's push button - short their pin
 to GND; the library turns on the internal pull-up. A switch with three
@@ -130,6 +133,49 @@ matrices, 8 lamps and one power source. More are left out, and the serial log
 says so. Displays, LED groups, matrices and lamps are numbered in the order
 given, each kind on its own; anydeck names them after that number, so keep the
 order.
+
+### Where the parts sit
+
+Say where each part sits, and anydeck shows the device the way it is built as
+soon as it is plugged in:
+
+```cpp
+Anydeck device({.manufacturer = "me", .product = "my-pad"},
+               play.at(0, 0), next.at(4, 0), volume.at(10, 0));
+```
+
+`at(column, row)` is the upper left corner of the part, seen from above, in
+quarters of a key: 4.75 mm. A key covers 4 x 4, so the next one starts at
+column 4 - or later, if yours sit further apart. Where you start counting does
+not matter, only how the parts lie to each other.
+
+Every part can have a place, and none has to. The parts without one anydeck
+lays out in rows, below the others. Once somebody has moved parts in anydeck,
+their arrangement stays, whatever the firmware says; "Anordnung vom Gerät" on
+the device's page brings yours back.
+
+A part that is larger or smaller than usual, or turned:
+
+```cpp
+space.at(4, 12, {.width = 25, .height = 4})   // a key 6.25 wide
+fader.at(20, 0, {.width = 2, .height = 10})   // an upright fader, maximum at the top
+fader.at(20, 0, {.turns = 1})                 // upright too, maximum at the bottom
+screen.at(8, 0, {.turns = 2})                 // a display upside down, picture and all
+```
+
+- **`.width`, `.height`:** columns and rows the part covers as it sits there,
+  after its turn. A key becomes the keycap of that width (4, 5, 6, 8, 9 or 25
+  columns), a fader or display is drawn that large. A display that says its
+  size in millimetres needs none, nor does a ring or strip with its
+  `.sizeTenthMm`.
+- **`.turns`:** quarter turns clockwise. A fader lies with its maximum on the
+  right at 0 and on the left at 2; it stands with it at the bottom at 1 and at
+  the top at 3. One that is higher than wide stands with it at the top without
+  `.turns`. If the value runs the wrong way on the device itself, that is
+  `reversed` on the `Fader`.
+- **A display mounted upright or upside down** usually needs no `.turns`: its
+  `.rotation` already sets the picture upright, and that is how anydeck shows
+  it. `.turns` turns the glass together with its picture.
 
 ## What works, and what does not
 
@@ -661,6 +707,10 @@ This is a summary by the people who wrote the library, not legal advice.
   and their pages, the LED packets into a group's buffer, painting a matrix,
   the power estimate and the dimming, where a matrix's pixels sit. Its
   expected bytes come from anydeck's virtual device.
+- `test/places` checks where the parts sit, as the capability entry says it.
+  With `bytes` it prints a device with a part of every kind; anydeck's
+  `backend/tests/test_places.py` holds that output and checks that both sides
+  name every part the same.
 - `test/firmware` checks what a firmware says about itself, as the text in the
   `.bin` and as the capability entry.
 - `test/slim` checks that a firmware without a display carries no display

@@ -12,6 +12,7 @@
 
 #include "Capabilities.h"
 #include "LedBuffer.h"
+#include "Place.h"
 
 namespace anydeck {
 
@@ -57,7 +58,7 @@ struct LedLayout {
 // "own screen" it is dark. Its current counts toward the power the device
 // keeps to (PowerSource): when the LEDs would draw more, every LED of the
 // device is dimmed evenly.
-class LedGroup {
+class LedGroup : public Placeable<LedGroup> {
  public:
   LedGroup(const LedGroup&) = delete;
   LedGroup& operator=(const LedGroup&) = delete;

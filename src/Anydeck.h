@@ -16,6 +16,10 @@
 //   anydeck::Lamp power(5);
 //   Anydeck device({.manufacturer = "me", .product = "my-pad"}, key1, ring, power);
 //
+// Where a part sits on the device, so anydeck shows it built that way -
+//
+//   Anydeck device({.manufacturer = "me", .product = "my-pad"}, key1.at(0, 0), knob.at(6, 0));
+//
 // README.md says what each part does and which build flags a device needs.
 
 #pragma once
@@ -30,6 +34,7 @@
 #include "anydeck/LedMatrix.h"
 #include "anydeck/Leds.h"
 #include "anydeck/OwnScreen.h"
+#include "anydeck/Place.h"
 #include "anydeck/PowerSource.h"
 #include "anydeck/RotaryEncoder.h"
 

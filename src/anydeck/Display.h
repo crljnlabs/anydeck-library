@@ -9,6 +9,7 @@
 
 #include "EPaperDriver.h"
 #include "Feed.h"
+#include "Place.h"
 
 namespace anydeck {
 
@@ -125,7 +126,7 @@ struct DisplayConfig {
 // Owns the panel, its orientation and its backlight, and hands out the
 // LovyanGFX device for drawing. What the PC sends is drawn by the library;
 // the device's own screen (OwnScreen) draws through gfx().
-class Display {
+class Display : public Placeable<Display> {
  public:
   explicit Display(const DisplayConfig& config);
 

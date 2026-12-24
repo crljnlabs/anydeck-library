@@ -13,6 +13,7 @@
 #include "Lamp.h"
 #include "LedMatrix.h"
 #include "Leds.h"
+#include "Places.h"
 #include "PowerBudget.h"
 #include "PowerSource.h"
 
@@ -21,8 +22,8 @@ namespace detail {
 
 class LedHub {
  public:
-  static constexpr uint8_t kMaxGroups = 8;
-  static constexpr uint8_t kMaxMatrices = 4;
+  static constexpr uint8_t kMaxGroups = kMaxLedGroups;
+  static constexpr uint8_t kMaxMatrices = kMaxLedMatrices;
 
   // --- putting the device together (global constructor) ---------------------
   // False when there are too many: the part is left out.

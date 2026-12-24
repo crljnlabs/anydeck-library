@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "Layout.h"
+#include "Place.h"
 
 namespace anydeck {
 
@@ -100,13 +101,13 @@ class AnalogInput {
 
 // UNTESTED. A rotary potentiometer: anydeck sees an absolute dial.
 // `reversed` swaps the two ends.
-class Potentiometer : public detail::AnalogInput {
+class Potentiometer : public detail::AnalogInput, public Placeable<Potentiometer> {
  public:
   explicit Potentiometer(uint8_t pin, bool reversed = false) : AnalogInput(pin, detail::kUsageDial, reversed) {}
 };
 
 // UNTESTED. A slide potentiometer: anydeck sees a fader, an absolute slider.
-class Fader : public detail::AnalogInput {
+class Fader : public detail::AnalogInput, public Placeable<Fader> {
  public:
   explicit Fader(uint8_t pin, bool reversed = false) : AnalogInput(pin, detail::kUsageSlider, reversed) {}
 };
