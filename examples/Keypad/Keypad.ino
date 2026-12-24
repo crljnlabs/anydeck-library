@@ -30,8 +30,14 @@ anydeck::Display screen({
 });
 
 // The product name is what anydeck calls the device until somebody renames it.
+//
+// at(column, row) says where a part sits, in quarters of a key from the upper
+// left: anydeck shows the keypad built that way from the start. Leave it out
+// and anydeck lays the parts out in rows.
 Anydeck device({.manufacturer = "crljn.labs", .product = "crljn-board", .canWakeComputer = true},  //
-               key1, key2, key3, key4, key5, key6, knob, screen);
+               key1.at(0, 9), key2.at(6, 9), key3.at(12, 9),                                       //
+               key4.at(0, 15), key5.at(6, 15), key6.at(12, 15),                                    //
+               knob.at(0, 1), screen.at(8, 0));
 
 void setup() { device.begin(); }
 

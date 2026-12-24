@@ -44,6 +44,9 @@ namespace detail {
 // Generic Desktop usages of an analog input.
 constexpr uint8_t kUsageSlider = 0x36;
 constexpr uint8_t kUsageDial = 0x37;
+// LED page usages (HID Usage Tables, LED page 0x08) that name a lamp.
+constexpr uint8_t kUsageGenericIndicator = 0x4B;
+constexpr uint8_t kUsageRedChannel = 0x53;
 
 // What a lamp is, as the PC writes it.
 enum class LampKind : uint8_t {

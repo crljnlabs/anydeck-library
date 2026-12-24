@@ -7,6 +7,8 @@
 #include <USBHID.h>
 #include <esp_system.h>
 
+#include <atomic>
+
 #include "AnalogInput.h"
 #include "Display.h"
 #include "Displays.h"
@@ -18,6 +20,7 @@
 #include "LedMatrix.h"
 #include "Leds.h"
 #include "OwnScreen.h"
+#include "Places.h"
 #include "RotaryEncoder.h"
 #include "PowerSource.h"
 
@@ -59,6 +62,9 @@ struct Identity {
 // the order of the buttons anydeck sees: keys, encoders and toggle switches
 // each in the order given. Displays, LED groups, LED matrices and lamps are
 // numbered in the order given too, each kind on its own.
+//
+// Where a part sits on the device goes in here too - key1.at(0, 0), see
+// Place.h - and anydeck shows the device built that way from the start.
 class Device : public USBHIDDevice {
  public:
   template <typename... Parts>
@@ -102,14 +108,14 @@ class Device : public USBHIDDevice {
   void add(Key& key);
   void add(RotaryEncoder& encoder);
   void add(ToggleSwitch& toggle);
-  void add(Potentiometer& analog) { addAnalog(analog); }
-  void add(Fader& analog) { addAnalog(analog); }
+  void add(Potentiometer& analog) { addAnalog(analog, analog.place()); }
+  void add(Fader& analog) { addAnalog(analog, analog.place()); }
   void add(Display& display);
   void add(LedGroup& group);
   void add(LedMatrix& matrix);
   void add(detail::LampBase& lamp);
   void add(PowerSource& source);
-  void addAnalog(detail::AnalogInput& analog);
+  void addAnalog(detail::AnalogInput& analog, const detail::Place& place);
   // Builds the report descriptor and registers the interface and the names.
   void finish();
 
@@ -150,8 +156,13 @@ class Device : public USBHIDDevice {
   detail::Displays* displays_ = nullptr;
   uint8_t displayCount_ = 0;
   detail::Layout layout_;
+  // Where the parts sit, as far as the sketch says.
+  detail::PartPlaces places_;
   // Parts beyond the limits, named in the serial log at begin().
   uint8_t leftOut_ = 0;
+  // Places the capability report has no room for: set by the USB task when
+  // the PC asks, named in the serial report.
+  mutable std::atomic<uint8_t> placesLeftOut_{0};
 
   uint8_t descriptor_[kMaxDescriptor] = {};
   uint16_t descriptorLength_ = 0;

@@ -95,6 +95,7 @@ void Device::add(Key& key) {
     ++leftOut_;
     return;
   }
+  places_.keys[layout_.keys] = &key.place();
   keys_[layout_.keys++] = &key;
 }
 
@@ -104,6 +105,7 @@ void Device::add(RotaryEncoder& encoder) {
     return;
   }
   layout_.encoderHasButton[layout_.encoders] = encoder.hasButton();
+  places_.encoders[layout_.encoders] = &encoder.place();
   encoders_[layout_.encoders++] = &encoder;
 }
 
@@ -113,18 +115,21 @@ void Device::add(ToggleSwitch& toggle) {
     return;
   }
   if (toggle.threePositions()) {
+    places_.threeWays[layout_.threeWays] = &toggle.place();
     threeWays_[layout_.threeWays++] = &toggle;
   } else {
+    places_.toggles[layout_.toggles] = &toggle.place();
     toggles_[layout_.toggles++] = &toggle;
   }
 }
 
-void Device::addAnalog(detail::AnalogInput& analog) {
+void Device::addAnalog(detail::AnalogInput& analog, const detail::Place& place) {
   if (layout_.analogs >= kMaxAnalogs) {
     ++leftOut_;
     return;
   }
   layout_.analogUsage[layout_.analogs] = analog.usage();
+  places_.analogs[layout_.analogs] = &place;
   analogs_[layout_.analogs++] = &analog;
 }
 
@@ -137,26 +142,35 @@ void Device::add(Display& display) {
     ++leftOut_;
     return;
   }
-  ++displayCount_;
+  places_.displays[displayCount_++] = &display.place();
   layout_.display = true;
 }
 
 void Device::add(LedGroup& group) {
+  const uint8_t index = leds_.groups();
   if (!leds_.add(group)) {
     ++leftOut_;
+    return;
   }
+  places_.groups[index] = &group.place();
 }
 
 void Device::add(LedMatrix& matrix) {
+  const uint8_t index = leds_.matrices();
   if (!leds_.add(matrix)) {
     ++leftOut_;
+    return;
   }
+  places_.matrices[index] = &matrix.place();
 }
 
 void Device::add(detail::LampBase& lamp) {
+  const uint8_t index = leds_.lamps();
   if (!leds_.add(lamp)) {
     ++leftOut_;
+    return;
   }
+  places_.lamps[index] = &lamp.place();
 }
 
 void Device::add(PowerSource& source) {
@@ -536,6 +550,8 @@ uint16_t Device::capabilities(uint8_t* buffer, uint16_t length) const {
   if (said > 0) {
     list.add(detail::kEntryFirmware, firmware, said);
   }
+  // After everything else: what a device can go without if it is too much.
+  placesLeftOut_ = detail::addPlaces(list, layout_, places_, displayCount_);
   return list.page(capabilityPage_, buffer, length);
 }
 
@@ -711,6 +727,9 @@ void Device::reportOverSerial() {
   Serial.printf("power: %s, %lu MHz\n", power_ == Power::kSuspended ? "computer asleep" : "awake",
                 static_cast<unsigned long>(getCpuFrequencyMhz()));
   Serial.printf("anydeck: %s\n", detail::anydeckOpened() ? "has the device open" : "not seen yet");
+  if (placesLeftOut_ > 0) {
+    Serial.printf("anydeck: %u places left out - more than the capability report holds\n", placesLeftOut_.load());
+  }
   if (displays_ != nullptr) {
     displays_->reportOverSerial();
   }

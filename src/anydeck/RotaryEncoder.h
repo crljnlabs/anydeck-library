@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "DebouncedInput.h"
+#include "Place.h"
 
 namespace anydeck {
 
@@ -20,7 +21,7 @@ class Device;
 // by construction.
 //
 // Turns the wrong way? Swap pinA and pinB.
-class RotaryEncoder {
+class RotaryEncoder : public Placeable<RotaryEncoder> {
  public:
   // direction is +1 for clockwise and -1 for counter-clockwise; position is
   // the detents counted since the start.

@@ -17,6 +17,7 @@
 #include "Leds.h"
 #include "MatrixMap.h"
 #include "PaintedPicture.h"
+#include "Place.h"
 
 namespace anydeck {
 
@@ -41,7 +42,7 @@ struct MatrixDescription {
 
 // A painted LED matrix. Until the first "show" and after "own screen" it is
 // dark.
-class LedMatrix {
+class LedMatrix : public Placeable<LedMatrix> {
  public:
   LedMatrix(const LedMatrix&) = delete;
   LedMatrix& operator=(const LedMatrix&) = delete;

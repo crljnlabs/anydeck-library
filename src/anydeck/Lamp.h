@@ -7,6 +7,7 @@
 #include <Arduino.h>
 
 #include "Layout.h"
+#include "Place.h"
 
 namespace anydeck {
 
@@ -16,7 +17,7 @@ class LedHub;
 
 // What every lamp shares: the values the PC wrote, handed from the USB task
 // to the main loop.
-class LampBase {
+class LampBase : public Placeable<LampBase> {
  public:
   LampBase(const LampBase&) = delete;
   LampBase& operator=(const LampBase&) = delete;

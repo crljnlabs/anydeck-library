@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "DebouncedInput.h"
+#include "Place.h"
 
 namespace anydeck {
 
@@ -57,7 +58,7 @@ class Contact {
 // release, click and hold.
 //
 // The pin is pulled up internally and the key shorts it to GND.
-class Key : public detail::Contact {
+class Key : public detail::Contact, public Placeable<Key> {
  public:
   explicit Key(uint8_t pin, uint16_t debounceMs = 15) : Contact(pin, debounceMs) {}
 };
@@ -81,7 +82,7 @@ struct ToggleSwitchConfig {
 // middle pin to GND, one side to `pin`, the other to `otherPin`; anydeck
 // sees one switch with the positions 0 (`pin` closed), 1 (the middle) and 2
 // (`otherPin` closed).
-class ToggleSwitch : public detail::Contact {
+class ToggleSwitch : public detail::Contact, public Placeable<ToggleSwitch> {
  public:
   using PositionCallback = std::function<void(uint8_t position)>;
 

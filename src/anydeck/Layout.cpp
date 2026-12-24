@@ -105,9 +105,7 @@ constexpr uint8_t kGroupAnalog = 0x05;
 constexpr uint8_t kGroupLamp = 0x06;
 
 // LED page usages (HID Usage Tables, LED page 0x08).
-constexpr uint8_t kUsageGenericIndicator = 0x4B;
 constexpr uint8_t kUsageRgbLed = 0x52;
-constexpr uint8_t kUsageRedChannel = 0x53;
 constexpr uint8_t kUsageBlueChannel = 0x54;
 constexpr uint8_t kUsageGreenChannel = 0x55;
 
